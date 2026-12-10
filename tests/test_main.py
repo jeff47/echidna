@@ -727,6 +727,7 @@ def test_admin_usage_rerun_prefills_index_form(monkeypatch: pytest.MonkeyPatch, 
         uploaded_filename="pmids.txt",
         uploaded_size_bytes=8,
         parsed_pmids=["111", "222"],
+        seed_pmids=["111"],
         status="completed",
     )
 
@@ -739,6 +740,7 @@ def test_admin_usage_rerun_prefills_index_form(monkeypatch: pytest.MonkeyPatch, 
     assert 'value="Laura Donlin"' in response.text
     assert 'value="0000-0002-1428-090X"' in response.text
     assert '>111\n222</textarea>' in response.text
+    assert 'name="seed_pmids" type="hidden" value="111"' in response.text
     assert 'name="default_excluded_types" value="editorial" checked' in response.text
     assert 'name="extra_excluded_types"' in response.text
     assert "custom type" in response.text
@@ -874,6 +876,43 @@ def test_disambiguate_merges_litsense_only_pmids_into_verification_flow(
     tags_by_pmid = {citation.pmid: citation.source_tags for citation in run.citations}
     assert tags_by_pmid["111"] == {"user", "litsense"}
     assert tags_by_pmid["222"] == {"litsense"}
+
+
+def test_disambiguate_tags_seed_and_manual_pmids_separately(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    from app import main as main_module
+
+    monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(main_module, "USAGE_DB_PATH", tmp_path / "usage.db")
+    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids: [_citation(pmid) for pmid in pmids])
+    monkeypatch.setattr(main_module.client, "fetch_litsense_pmids_by_query", lambda **kwargs: {"111", "444"})
+
+    client = TestClient(fastapi_app)
+    response = client.post(
+        "/disambiguate",
+        data={
+            "author_name": "Jeffrey Rice",
+            "start_year": "2020",
+            "end_year": "2026",
+            "all_years": "on",
+            "pmids": "111\n222",
+            "seed_pmids": "111\n333",
+        },
+        files={"pmid_file": ("pmids.txt", "111\n333", "text/plain")},
+        follow_redirects=False,
+    )
+
+    run_id = _queued_run_id(response)
+    assert _wait_for_disambiguation_job(client, run_id)["status"] == "completed"
+    run = main_module._load_run_from_disk(run_id)
+    assert run is not None
+    assert {citation.pmid: citation.source_tags for citation in run.citations} == {
+        "111": {"qvr", "litsense"},
+        "222": {"user"},
+        "333": {"user"},
+        "444": {"litsense"},
+    }
+    result = client.get(f"/runs/{run_id}")
+    assert ">QVR</span>" in result.text
 
 
 @pytest.mark.parametrize(

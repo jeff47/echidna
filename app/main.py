@@ -88,6 +88,7 @@ class DisambiguationRequestState:
     all_years_enabled: bool
     excluded_type_terms: list[str]
     parsed_pmids: list[str]
+    seed_pmids: set[str] = field(default_factory=set)
 
 
 @dataclass(slots=True)
@@ -111,13 +112,18 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LANDING_IMAGE_PATH = PROJECT_ROOT / "echidna.jpg"
 FAVICON_PATH = PROJECT_ROOT / "favicon.ico"
 ORCID_AFFILIATION_LEVEL_RANK = {"verified": 4, "likely": 3, "contains": 2, "possible": 1}
-CITATION_SOURCE_ORDER = ("user", "litsense")
+CITATION_SOURCE_ORDER = ("qvr", "user", "litsense")
 PREPRINT_PUBLICATION_TYPE = "preprint"
 CITATION_SOURCE_BADGE_META: dict[str, dict[str, str]] = {
+    "qvr": {
+        "label": "QVR",
+        "class": "source-badge source-qvr",
+        "title": "Citation imported from a PI seed file",
+    },
     "user": {
         "label": "user",
         "class": "source-badge source-user",
-        "title": "Citation added from user file",
+        "title": "Citation added from PMID text or file",
     },
     "litsense": {
         "label": "litsense",
@@ -1624,6 +1630,7 @@ def _index_context(
     selected_default_excluded_types: list[str],
     error: str | None,
     notice: str | None = None,
+    seed_pmids: str = "",
 ) -> dict[str, object]:
     return {
         "author_name": author_name,
@@ -1631,6 +1638,7 @@ def _index_context(
         "start_year": start_year,
         "end_year": end_year,
         "pmids": pmids,
+        "seed_pmids": seed_pmids,
         "all_years": all_years,
         "include_preprints": include_preprints,
         "extra_excluded_types": extra_excluded_types,
@@ -1678,6 +1686,7 @@ def _usage_record_replay_context(record: dict[str, Any]) -> dict[str, object]:
         selected_default_excluded_types=selected_default_excluded_types,
         error=None,
         notice=notice,
+        seed_pmids="\n".join(record["seed_pmids"]),
     )
 
 
@@ -1693,6 +1702,7 @@ def _busy_disambiguation_response(
     start_year: int,
     end_year: int,
     pmids: str,
+    seed_pmids: str,
     all_years: bool,
     include_preprints: bool,
     extra_excluded_types: str,
@@ -1708,6 +1718,7 @@ def _busy_disambiguation_response(
             start_year=start_year,
             end_year=end_year,
             pmids=pmids,
+            seed_pmids=seed_pmids,
             all_years=all_years,
             include_preprints=include_preprints,
             extra_excluded_types=extra_excluded_types,
@@ -1871,6 +1882,7 @@ def _run_disambiguation_job(
         citations: list[Citation] = []
         errors: list[str] = []
         stage_started_at = time.perf_counter() if perf_enabled else 0.0
+        submitted_pmids = set(request_state.parsed_pmids)
         user_chunks = split_chunks(request_state.parsed_pmids)
         user_chunk_count = len(user_chunks)
         chunk_citations, chunk_errors = _fetch_citation_chunks_parallel(
@@ -1882,7 +1894,6 @@ def _run_disambiguation_job(
         if perf_enabled:
             user_pubmed_fetch_seconds = time.perf_counter() - stage_started_at
 
-        user_provided_pmids = set(request_state.parsed_pmids)
         litsense_pmid_pmids: set[str] = set()
         litsense_orcid_pmids: set[str] = set()
         stage_started_at = time.perf_counter() if perf_enabled else 0.0
@@ -1940,7 +1951,7 @@ def _run_disambiguation_job(
 
         existing_pmids = {citation.pmid for citation in citations}
         litsense_extra_pmids = sorted(
-            (litsense_pmid_pmids | litsense_orcid_pmids) - user_provided_pmids - existing_pmids,
+            (litsense_pmid_pmids | litsense_orcid_pmids) - submitted_pmids - existing_pmids,
             key=int,
         )
         if litsense_extra_pmids:
@@ -1976,7 +1987,9 @@ def _run_disambiguation_job(
 
         for citation in citations:
             tags = set(citation.source_tags)
-            if citation.pmid in user_provided_pmids:
+            if citation.pmid in request_state.seed_pmids:
+                tags.add("qvr")
+            elif citation.pmid in submitted_pmids:
                 tags.add("user")
             if citation.pmid in litsense_pmid_pmids or citation.pmid in litsense_orcid_pmids:
                 tags.add("litsense")
@@ -2486,6 +2499,7 @@ def disambiguate(
     author_name: str = Form(...),
     author_orcid: str = Form(default=""),
     pmids: str = Form(default=""),
+    seed_pmids: str = Form(default=""),
     pmid_file: UploadFile | None = File(default=None),
     start_year: int = Form(...),
     end_year: int = Form(...),
@@ -2495,6 +2509,9 @@ def disambiguate(
     default_excluded_types_present: str | None = Form(default=None),
     extra_excluded_types: str = Form(default=""),
 ) -> Response:
+    seed_pmid_set = set(parse_pmids(seed_pmids)).intersection(parse_pmids(pmids))
+    submitted_seed_pmids = sorted(seed_pmid_set)
+    seed_pmids = "\n".join(submitted_seed_pmids)
     all_years_enabled = all_years is not None
     include_preprints_enabled = include_preprints is not None
     uploaded_filename = _uploaded_filename(pmid_file)
@@ -2520,7 +2537,7 @@ def disambiguate(
         len(excluded_type_terms),
     )
     try:
-        target = parse_target_name(author_name)
+        parse_target_name(author_name)
         target_orcid = parse_target_orcid(author_orcid)
     except ValueError as exc:
         _record_usage_safe(
@@ -2536,6 +2553,7 @@ def disambiguate(
             uploaded_filename=uploaded_filename,
             uploaded_size_bytes=0,
             parsed_pmids=[],
+            seed_pmids=submitted_seed_pmids,
             status="rejected_invalid_author",
             error_message=str(exc),
         )
@@ -2548,6 +2566,7 @@ def disambiguate(
                 start_year=start_year,
                 end_year=end_year,
                 pmids=pmids,
+                seed_pmids=seed_pmids,
                 all_years=all_years_enabled,
                 include_preprints=include_preprints_enabled,
                 extra_excluded_types=extra_excluded_types,
@@ -2574,6 +2593,7 @@ def disambiguate(
             uploaded_filename=uploaded_filename,
             uploaded_size_bytes=MAX_UPLOAD_BYTES + 1,
             parsed_pmids=[],
+            seed_pmids=submitted_seed_pmids,
             status="rejected_upload_too_large",
             error_message=str(exc),
         )
@@ -2586,6 +2606,7 @@ def disambiguate(
                 start_year=start_year,
                 end_year=end_year,
                 pmids=pmids,
+                seed_pmids=seed_pmids,
                 all_years=all_years_enabled,
                 include_preprints=include_preprints_enabled,
                 extra_excluded_types=extra_excluded_types,
@@ -2613,6 +2634,7 @@ def disambiguate(
             uploaded_filename=uploaded_filename,
             uploaded_size_bytes=uploaded_size_bytes,
             parsed_pmids=[],
+            seed_pmids=submitted_seed_pmids,
             status="rejected_no_pmids",
             error_message="No PMIDs found in text input or uploaded file",
         )
@@ -2625,6 +2647,7 @@ def disambiguate(
                 start_year=start_year,
                 end_year=end_year,
                 pmids=pmids,
+                seed_pmids=seed_pmids,
                 all_years=all_years_enabled,
                 include_preprints=include_preprints_enabled,
                 extra_excluded_types=extra_excluded_types,
@@ -2653,6 +2676,7 @@ def disambiguate(
             uploaded_filename=uploaded_filename,
             uploaded_size_bytes=uploaded_size_bytes,
             parsed_pmids=parsed_pmids,
+            seed_pmids=submitted_seed_pmids,
             status="rejected_pmid_limit",
             error_message=limit_error,
         )
@@ -2665,6 +2689,7 @@ def disambiguate(
                 start_year=start_year,
                 end_year=end_year,
                 pmids=pmids,
+                seed_pmids=seed_pmids,
                 all_years=all_years_enabled,
                 include_preprints=include_preprints_enabled,
                 extra_excluded_types=extra_excluded_types,
@@ -2689,6 +2714,7 @@ def disambiguate(
             uploaded_filename=uploaded_filename,
             uploaded_size_bytes=uploaded_size_bytes,
             parsed_pmids=parsed_pmids,
+            seed_pmids=submitted_seed_pmids,
             status="rejected_year_window",
             error_message="Start Year must be less than or equal to End Year",
         )
@@ -2701,6 +2727,7 @@ def disambiguate(
                 start_year=start_year,
                 end_year=end_year,
                 pmids=pmids,
+                seed_pmids=seed_pmids,
                 all_years=all_years_enabled,
                 include_preprints=include_preprints_enabled,
                 extra_excluded_types=extra_excluded_types,
@@ -2725,6 +2752,7 @@ def disambiguate(
             uploaded_filename=uploaded_filename,
             uploaded_size_bytes=uploaded_size_bytes,
             parsed_pmids=parsed_pmids,
+            seed_pmids=submitted_seed_pmids,
             status="rejected_busy",
             error_message="Server busy, retry shortly.",
         )
@@ -2735,6 +2763,7 @@ def disambiguate(
             start_year=start_year,
             end_year=end_year,
             pmids=pmids,
+            seed_pmids=seed_pmids,
             all_years=all_years_enabled,
             include_preprints=include_preprints_enabled,
             extra_excluded_types=extra_excluded_types,
@@ -2757,6 +2786,7 @@ def disambiguate(
         uploaded_size_bytes=uploaded_size_bytes,
         parsed_pmids=parsed_pmids,
         status="accepted",
+        seed_pmids=submitted_seed_pmids,
     )
     request_state = DisambiguationRequestState(
         author_name=author_name,
@@ -2766,6 +2796,7 @@ def disambiguate(
         all_years_enabled=all_years_enabled,
         excluded_type_terms=excluded_type_terms,
         parsed_pmids=parsed_pmids,
+        seed_pmids=seed_pmid_set,
     )
     _save_disambiguation_job(
         run_id,

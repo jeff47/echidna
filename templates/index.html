@@ -434,6 +434,7 @@
       <form method="post" action="/disambiguate" enctype="multipart/form-data">
         <label for="pi_seed">Import PI Seed (optional)</label>
         <input id="pi_seed" type="file" accept=".json,application/json">
+        <input id="seed_pmids" name="seed_pmids" type="hidden" value="{{ seed_pmids }}">
         <p id="pi_seed_status" role="status" hidden></p>
         <div id="pi_seed_details" hidden>
           <label for="pi_seed_affiliation">Seed Affiliation</label>
@@ -664,7 +665,9 @@
         }
         authorNameInput.value = seed.full_pi_name.trim();
         authorOrcidInput.value = seed.orcid.trim();
-        document.getElementById("pmids").value = seed.pmids.join("\n");
+        const pmidText = seed.pmids.join("\n");
+        document.getElementById("pmids").value = pmidText;
+        document.getElementById("seed_pmids").value = pmidText;
         document.getElementById("pmid_file").value = "";
         document.getElementById("pi_seed_affiliation").value = seed.affiliation;
         document.getElementById("pi_seed_details").hidden = !seed.affiliation.trim();
