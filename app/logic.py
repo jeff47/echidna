@@ -2017,6 +2017,23 @@ def _superseded_preprint_targets(citations: list[Citation]) -> dict[str, list[st
     return superseded
 
 
+def has_confident_definitive_match(
+    citation: Citation, positions: set[int], *, orcid_confirmed: bool
+) -> bool:
+    """Check whether definitive citation evidence supports a consistent author-role count."""
+    if not positions or not (orcid_confirmed or "qvr" in citation.source_tags):
+        return False
+
+    last_position = len(citation.authors)
+    if citation.source_for_roles == "pubmed" and not positions.issubset({1, last_position}):
+        return False
+
+    first_positions = {1} | citation.co_first_positions
+    senior_positions = {last_position} | citation.co_senior_positions
+    roles = {(position in first_positions, position in senior_positions) for position in positions}
+    return len(roles) == 1
+
+
 def analyze_citations(
     citations: list[Citation],
     matches: list[AuthorMatch],
@@ -2025,6 +2042,7 @@ def analyze_citations(
     end_year: int | None,
     forced_include_pmids: set[str] | None = None,
     excluded_pmids: set[str] | None = None,
+    orcid_identifier_matches: dict[str, list[str]] | None = None,
 ) -> AnalysisResult:
     perf_enabled = perf_logging_enabled()
     started_at = time.perf_counter() if perf_enabled else 0.0
@@ -2058,12 +2076,16 @@ def analyze_citations(
 
         reasons: list[str] = []
 
-        has_definitive_orcid = any(m.method == "orcid" for m in selected_mentions)
-
-        if len(matched_mentions) > 1 and not has_definitive_orcid:
+        has_author_orcid = any(m.method == "orcid" for m in selected_mentions)
+        has_definitive_match = has_confident_definitive_match(
+            citation,
+            {m.position for m in matched_mentions},
+            orcid_confirmed=has_author_orcid or bool((orcid_identifier_matches or {}).get(citation.pmid)),
+        )
+        if len(matched_mentions) > 1 and not has_definitive_match:
             reasons.append("multiple matching authors with same/similar name")
 
-        if any(m.method == "initials" for m in selected_mentions) and not has_definitive_orcid:
+        if any(m.method == "initials" for m in selected_mentions) and not has_definitive_match:
             reasons.append("matched by initials fallback")
 
         last_position = len(citation.authors)

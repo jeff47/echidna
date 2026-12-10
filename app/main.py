@@ -31,6 +31,7 @@ from app.logic import (
     citation_matches_excluded_type,
     default_excluded_type_terms,
     format_summary,
+    has_confident_definitive_match,
     parse_type_terms,
     parse_pmids,
     parse_target_name,
@@ -623,6 +624,7 @@ def _rebuild_analysis_with_overrides(
         end_year=run.end_year,
         forced_include_pmids=selected_excluded_pmids,
         excluded_pmids=run.excluded_pmids,
+        orcid_identifier_matches=run.orcid_identifier_matches,
     )
 
     for row in analysis.rows:
@@ -842,6 +844,7 @@ def _build_citation_selection_rows(
     rendered: list[dict[str, object]] = []
     for row in by_pmid.values():
         pmid = str(row["pmid"])
+        citation = citation_by_pmid[pmid]
         all_positions = all_positions_by_pmid.get(pmid, set())
         all_methods = all_methods_by_pmid.get(pmid, set())
         row_affiliations = cast(set[str], row["affiliations"])
@@ -852,12 +855,17 @@ def _build_citation_selection_rows(
         has_multiple_matches = len(all_positions) > 1
         has_initials_match = "initials" in all_methods
         review_reasons: list[str] = []
-        if has_no_affiliation:
-            review_reasons.append("No affiliation listed for matched author")
-        if has_multiple_matches:
-            review_reasons.append("Multiple matched author positions in citation")
-        if has_initials_match:
-            review_reasons.append("Matched by initials fallback")
+        if not has_confident_definitive_match(
+            citation,
+            all_positions,
+            orcid_confirmed="orcid" in all_methods or bool((orcid_identifier_matches or {}).get(pmid)),
+        ):
+            if has_no_affiliation:
+                review_reasons.append("No affiliation listed for matched author")
+            if has_multiple_matches:
+                review_reasons.append("Multiple matched author positions in citation")
+            if has_initials_match:
+                review_reasons.append("Matched by initials fallback")
         rendered.append(
             {
                 "pmid": row["pmid"],
@@ -2889,6 +2897,7 @@ def citation_select(
             end_year=run.end_year,
             forced_include_pmids=forced_excluded_pmids,
             excluded_pmids=run.excluded_pmids,
+            orcid_identifier_matches=run.orcid_identifier_matches,
         )
         out_of_window_rows = _build_out_of_window_rows(
             citations=run.citations,
@@ -2975,6 +2984,7 @@ def analyze(
         end_year=run.end_year,
         forced_include_pmids=forced_excluded_pmids,
         excluded_pmids=run.excluded_pmids,
+        orcid_identifier_matches=run.orcid_identifier_matches,
     )
     out_of_window_rows = _build_out_of_window_rows(
         citations=run.citations,
@@ -3044,6 +3054,7 @@ def finalize(
         end_year=run.end_year,
         forced_include_pmids=forced_excluded_pmids,
         excluded_pmids=run.excluded_pmids,
+        orcid_identifier_matches=run.orcid_identifier_matches,
     )
 
     _apply_uncertain_selection_and_corrections(

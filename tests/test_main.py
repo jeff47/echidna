@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from app.admin_password_hash import main as admin_password_hash_main
 from app.auth import scrypt_password_hash, verify_password_against_hash
-from app.logic import AnalysisResult
+from app.logic import AnalysisResult, analyze_citations
 from app.main import app as fastapi_app
 from app.main import (
     BUSY_RETRY_AFTER_SECONDS,
@@ -115,8 +115,10 @@ def test_deserialize_author_backfills_affiliation_blocks_from_legacy_affiliation
     assert restored.affiliation_blocks == ["Inst A", "Inst B"]
 
 
-def test_citation_selection_marks_review_when_multiple_positions_exist_across_all_matches() -> None:
+@pytest.mark.parametrize("source", ["user", "qvr"])
+def test_citation_selection_marks_review_when_multiple_positions_exist_across_all_matches(source: str) -> None:
     citation = _citation("100")
+    citation.source_tags = {source}
     selected = AuthorMatch(
         pmid="100",
         position=1,
@@ -146,12 +148,18 @@ def test_citation_selection_marks_review_when_multiple_positions_exist_across_al
     assert "Multiple matched author positions in citation" in str(rows[0]["review_reason"])
 
 
-def test_citation_selection_marks_review_for_initials_fallback() -> None:
+@pytest.mark.parametrize("source", ["user", "litsense", "qvr", "orcid_work", "orcid_author"])
+def test_definitive_matches_with_known_roles_skip_review(source: str) -> None:
     citation = _citation("101")
+    citation.source_for_roles = "pubmed"
+    if source in {"user", "litsense", "qvr"}:
+        citation.source_tags = {source}
+    identifier_matches = {"101": ["PMID"]} if source == "orcid_work" else {}
+    citation.authors[0].affiliation = ""
     selected = AuthorMatch(
         pmid="101",
         position=1,
-        method="initials",
+        method="orcid" if source == "orcid_author" else "initials",
         author=citation.authors[0],
         cluster_id="cluster-a",
     )
@@ -163,11 +171,24 @@ def test_citation_selection_marks_review_for_initials_fallback() -> None:
         cluster_label_by_id={"cluster-a": "Rice, Jeffrey"},
         start_year=2021,
         end_year=2026,
+        orcid_identifier_matches=identifier_matches,
     )
 
+    needs_review = source in {"user", "litsense"}
     assert len(rows) == 1
-    assert rows[0]["needs_review"] is True
-    assert "Matched by initials fallback" in str(rows[0]["review_reason"])
+    assert rows[0]["needs_review"] is needs_review
+
+    result = analyze_citations(
+        citations=[citation],
+        matches=[selected],
+        selected_cluster_ids={"cluster-a"},
+        start_year=2021,
+        end_year=2026,
+        orcid_identifier_matches=identifier_matches,
+    )
+    assert result.uncertain_indices == ([0] if needs_review else [])
+    assert result.rows[0].include is (not needs_review)
+    assert result.rows[0].counted_first is True
 
 
 def test_citation_selection_no_review_when_single_given_match_with_affiliation() -> None:

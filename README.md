@@ -18,6 +18,7 @@ Precision-first webapp for publication counting from PMID lists with author disa
 - Uses PMC XML as the primary source for author-level metadata (author list, affiliations, co-first/co-senior notes).
 - Falls back to PubMed author/order data only when PMC is unavailable or parsing fails, and marks fallback in output. A matched first, last, or sole author can be counted from the byline without a co-authorship warning.
 - Optional ORCiD cross-checks: publication identifier matches (DOI/PMID/PMCID) and affiliation name matches are shown as badges in review/report tables.
+- QVR citations and ORCiD author or work matches skip citation review when the matched byline positions agree on first and senior authorship and the available metadata supports those roles.
 - Publication-type filtering controls with default exclusions (preprints, editorials, comments, letters, news, etc.), each selectable on Step 0.
 - Review articles are tracked separately: senior-author reviews are counted separately and excluded from the overall publication total.
 

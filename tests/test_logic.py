@@ -935,6 +935,7 @@ def test_pubmed_role_warning_depends_on_author_position(
         ],
         source="pubmed",
     )
+    citation.source_tags = {"qvr"}
     clusters, matches = build_clusters([citation], target)
 
     result = analyze_citations(
