@@ -16,7 +16,7 @@ Precision-first webapp for publication counting from PMID lists with author disa
 - **Import PI Seed** on the start page accepts JSON with `full_pi_name`, `affiliation`, and `orcid` strings and a nonempty `pmids` array of PMID strings. Import replaces the author name, ORCiD, and PMID list and clears any selected PMID text file. Review the populated fields before starting the run. The seed affiliation is displayed on the start page for reference. Submitted seed PMIDs carry the **QVR** badge, including duplicates also supplied in a text upload. Additional PMIDs entered manually or uploaded separately carry the **user** badge.
 - Uses PubMed metadata for citation details and print dates.
 - Uses PMC XML as the primary source for author-level metadata (author list, affiliations, co-first/co-senior notes).
-- Falls back to PubMed author/order data only when PMC is unavailable or parsing fails, and marks fallback in output.
+- Falls back to PubMed author/order data only when PMC is unavailable or parsing fails, and marks fallback in output. A matched first, last, or sole author can be counted from the byline without a co-authorship warning.
 - Optional ORCiD cross-checks: publication identifier matches (DOI/PMID/PMCID) and affiliation name matches are shown as badges in review/report tables.
 - Publication-type filtering controls with default exclusions (preprints, editorials, comments, letters, news, etc.), each selectable on Step 0.
 - Review articles are tracked separately: senior-author reviews are counted separately and excluded from the overall publication total.

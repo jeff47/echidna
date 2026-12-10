@@ -911,15 +911,27 @@ def test_analyze_citations_marks_first_and_senior_from_pmc_flags() -> None:
     assert row.counted_senior is False
 
 
-def test_uncertain_when_multiple_name_matches_or_pubmed_only() -> None:
+@pytest.mark.parametrize(
+    ("author_count", "target_position", "counted_first", "counted_senior", "needs_review"),
+    [
+        (1, 1, True, True, False),
+        (3, 1, True, False, False),
+        (3, 3, False, True, False),
+        (3, 2, False, False, True),
+    ],
+)
+def test_pubmed_role_warning_depends_on_author_position(
+    author_count: int, target_position: int, counted_first: bool, counted_senior: bool, needs_review: bool
+) -> None:
     target = parse_target_name("Jane Doe")
     citation = _citation(
         "20",
         2025,
         [
-            _author(1, "Doe", "Jane", "J", "Inst A"),
-            _author(2, "Doe", "James", "J", "Inst X"),
-            _author(3, "Lee", "Ann", "A", "Inst Y"),
+            _author(position, "Doe", "Jane", "J", "Inst A")
+            if position == target_position
+            else _author(position, "Lee", "Ann", "A", "Inst B")
+            for position in range(1, author_count + 1)
         ],
         source="pubmed",
     )
@@ -933,9 +945,14 @@ def test_uncertain_when_multiple_name_matches_or_pubmed_only() -> None:
         end_year=2026,
     )
 
-    assert result.uncertain_indices == [0]
-    assert result.rows[0].include is False
-    assert "PMC missing" in " ".join(result.rows[0].uncertainty_reasons)
+    assert result.uncertain_indices == ([0] if needs_review else [])
+    row = result.rows[0]
+    assert row.include is (not needs_review)
+    assert row.counted_first is counted_first
+    assert row.counted_senior is counted_senior
+    assert row.uncertainty_reasons == (
+        ["PMC missing; co-first/co-senior not detectable"] if needs_review else []
+    )
 
 
 def test_analyze_citations_forced_include_overrides_exclusion_and_window() -> None:
@@ -971,8 +988,9 @@ def test_uncertain_indices_follow_sorted_row_order() -> None:
         "21",
         2022,
         [
-            _author(1, "Doe", "Jane", "J", "Example Hospital"),
-            _author(2, "Lee", "Ann", "A", "Example Hospital"),
+            _author(1, "Lee", "Ann", "A", "Example Hospital"),
+            _author(2, "Doe", "Jane", "J", "Example Hospital"),
+            _author(3, "Smith", "Alan", "A", "Example Hospital"),
         ],
         source="pubmed",
     )

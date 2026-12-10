@@ -2066,13 +2066,17 @@ def analyze_citations(
         if any(m.method == "initials" for m in selected_mentions) and not has_definitive_orcid:
             reasons.append("matched by initials fallback")
 
-        if citation.source_for_roles == "pubmed":
+        last_position = len(citation.authors)
+        selected_positions = {m.position for m in selected_mentions}
+        if (
+            citation.source_for_roles == "pubmed"
+            and last_position > 1
+            and not selected_positions.intersection({1, last_position})
+        ):
             reasons.append("PMC missing; co-first/co-senior not detectable")
 
         first_positions = {1} | citation.co_first_positions
-        last_position = len(citation.authors)
         senior_positions = {last_position} | citation.co_senior_positions
-        selected_positions = {m.position for m in selected_mentions}
 
         counted_first = bool(first_positions & selected_positions)
         counted_senior = bool(senior_positions & selected_positions)
