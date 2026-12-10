@@ -1681,12 +1681,19 @@ def _usage_record_replay_context(record: dict[str, Any]) -> dict[str, object]:
     if uploaded_filename:
         notice += f" Original upload {uploaded_filename!r} has been restored into the PMID text box."
 
+    seed_pmids = set(record["seed_pmids"])
+    pmids_text = str(record["submitted_pmids_text"])
+    manual_pmids = parse_pmids(pmids_text)
+    if seed_pmids.intersection(manual_pmids):
+        # Older records also stored imported PMIDs in the text box.
+        pmids_text = "\n".join(pmid for pmid in manual_pmids if pmid not in seed_pmids)
+
     return _index_context(
         author_name=str(record["author_name"]),
         author_orcid=str(record["target_orcid"]),
         start_year=start_year,
         end_year=end_year,
-        pmids=str(record["submitted_pmids_text"]),
+        pmids=pmids_text,
         all_years=all_years,
         include_preprints=bool(record["include_preprints"]),
         extra_excluded_types=extra_excluded_types,
@@ -2517,8 +2524,8 @@ def disambiguate(
     default_excluded_types_present: str | None = Form(default=None),
     extra_excluded_types: str = Form(default=""),
 ) -> Response:
-    seed_pmid_set = set(parse_pmids(seed_pmids)).intersection(parse_pmids(pmids))
-    submitted_seed_pmids = sorted(seed_pmid_set)
+    submitted_seed_pmids = parse_pmids(seed_pmids)
+    seed_pmid_set = set(submitted_seed_pmids)
     seed_pmids = "\n".join(submitted_seed_pmids)
     all_years_enabled = all_years is not None
     include_preprints_enabled = include_preprints is not None
@@ -2626,7 +2633,7 @@ def disambiguate(
         )
 
     combined_pmids_text = "\n".join(part for part in (pmids, pmid_file_text) if part.strip())
-    parsed_pmids = parse_pmids(combined_pmids_text)
+    parsed_pmids = list(dict.fromkeys(submitted_seed_pmids + parse_pmids(combined_pmids_text)))
     logger.info("Parsed %d PMID(s) from input", len(parsed_pmids))
     if not parsed_pmids:
         _record_usage_safe(
@@ -2644,7 +2651,7 @@ def disambiguate(
             parsed_pmids=[],
             seed_pmids=submitted_seed_pmids,
             status="rejected_no_pmids",
-            error_message="No PMIDs found in text input or uploaded file",
+            error_message="No PMIDs found in the seed, PMID List, or PMID file",
         )
         return templates.TemplateResponse(
             request,
@@ -2661,7 +2668,7 @@ def disambiguate(
                 extra_excluded_types=extra_excluded_types,
                 default_excluded_type_options=default_excluded_type_options,
                 selected_default_excluded_types=selected_default_excluded_types,
-                error="No PMIDs found in text input or uploaded file",
+                error="No PMIDs found in the seed, PMID List, or PMID file",
             ),
             status_code=400,
         )

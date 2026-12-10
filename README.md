@@ -10,10 +10,10 @@ Precision-first webapp for publication counting from PMID lists with author disa
   - Step 1: confirm author identity by author+affiliation clusters
   - Step 2 (conditional): citation-level include/exclude (year, journal, title) only when ambiguity remains after Step 1
   - Step 3 (optional): review only uncertain citations
-  - Final: one-line summary + citation table
+  - Final: copyable summary, citation table, Excel export, and a **Start a new PI query** link
 - Accepted `/disambiguate` submissions redirect to a live progress page and automatically advance to Step 1 when server-side clustering finishes.
 - PMID input supports both pasted text and optional `.txt` file upload (one PMID per line).
-- **Import PI Seed** on the start page accepts JSON with `full_pi_name`, `affiliation`, and `orcid` strings and a nonempty `pmids` array of PMID strings. Import replaces the author name, ORCiD, and PMID list and clears any selected PMID text file. Review the populated fields before starting the run. The seed affiliation is displayed on the start page for reference. Submitted seed PMIDs carry the **QVR** badge, including duplicates also supplied in a text upload. Additional PMIDs entered manually or uploaded separately carry the **user** badge.
+- The start page can import a [PI seed JSON file](#pi-seed-json-format) to populate the query.
 - Uses PubMed metadata for citation details and print dates.
 - Uses PMC XML as the primary source for author-level metadata (author list, affiliations, co-first/co-senior notes).
 - Falls back to PubMed author/order data only when PMC is unavailable or parsing fails, and marks fallback in output. A matched first, last, or sole author can be counted from the byline without a co-authorship warning.
@@ -21,6 +21,9 @@ Precision-first webapp for publication counting from PMID lists with author disa
 - QVR citations and ORCiD author or work matches skip citation review when the matched byline positions agree on first and senior authorship and the available metadata supports those roles.
 - Publication-type filtering controls with default exclusions (preprints, editorials, comments, letters, news, etc.), each selectable on Step 0.
 - Review articles are tracked separately: senior-author reviews are counted separately and excluded from the overall publication total.
+- The copyable summary lists included preprints only when the count is positive. It reports preprints excluded as superseded separately.
+
+See [project history](CHANGELOG.md) for recent changes.
 
 ## Start
 
@@ -32,6 +35,30 @@ uvicorn app.main:app --reload
 ```
 
 Open `http://127.0.0.1:8000`.
+
+## PI seed JSON format
+
+Save one JSON object per PI in a `.json` file. Include all four fields.
+
+```json
+{
+  "full_pi_name": "Doe, Jane",
+  "affiliation": "Department of Medicine\nExample University",
+  "orcid": "",
+  "pmids": ["12345678", "23456789"]
+}
+```
+
+| Field | Expected value |
+| --- | --- |
+| `full_pi_name` | A nonempty string with the PI's name, such as `"Doe, Jane"` or `"Jane Doe"`. |
+| `affiliation` | A string displayed for reference on the start page. Use escaped line breaks (`\n`) for multiple lines or `""` if unknown. |
+| `orcid` | A string containing an ORCID in hyphenated form or as an ORCID URL. Use `""` if unknown. |
+| `pmids` | A nonempty array of quoted, digit-only PMID strings. The run accepts up to 500 distinct submitted PMIDs across the seed, text box, and text upload. |
+
+On the start page, choose **Import PI Seed** and select the file. The import fills the editable author name and ORCID and displays the affiliation for reference. The imported PMID count appears next to the seed control. Use **Remove QVR PMIDs** to clear the seed list or import another seed to replace it.
+
+Use the **PMID List** or **PMID File** control for additional PMIDs. The seed list is submitted separately and carries the **QVR** badge, including duplicates in the manual sources. Additional PMIDs from the text box or text upload carry the **user** badge. LitSense can add a badge independently. Set the year and publication filters, then choose **Find Author Clusters**.
 
 ## Build metadata in footer
 
@@ -73,6 +100,7 @@ docker compose up -d
 
 - `GET /admin/usage` returns recent audited runs as JSON.
 - Each usage item includes a `rerun_url`. Open `GET /admin/usage/{id}/rerun` to load the saved request back into the normal start form and rerun it through the standard `/disambiguate` flow.
+- Diagnostic replays restore QVR provenance when it was saved with the request.
 - The endpoint is protected with HTTP Basic auth using `ECHIDNA_ADMIN_USER` and `ECHIDNA_ADMIN_PASSWORD_HASH`.
 - Audit records include the submitted author name, PMID text or uploaded file contents, parsed PMID list, and run outcome.
 - The app does not currently link usage-audit records to client IP addresses or user accounts.
@@ -100,10 +128,9 @@ python -m pytest
 - Overall: selected investigator appears in citation and citation year is within configured range.
 - First: investigator is first author, or is marked co-first in PMC XML.
 - Senior: investigator is last author, or is marked co-senior/joint-supervising in PMC XML.
-- If no PMC role data is available, first/senior uses strict list order and the table is flagged as `pubmed` source.
+- If no PMC role data is available, first and senior authorship use the PubMed byline order. A sole author counts as both. Middle-author matches still require review where missing PMC role data could affect the count.
 
 ## Current limitations
 
-- In-memory run state (not persistent across process restarts).
-- No authentication/authorization.
+- The publication workflow is unauthenticated. Admin audit access can be enabled separately with HTTP Basic auth.
 - Co-first/co-senior extraction relies on text heuristics in PMC footnotes and may miss uncommon phrasing.

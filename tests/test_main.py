@@ -727,7 +727,10 @@ def test_admin_usage_returns_recorded_disambiguate_runs(
     assert item["rerun_url"] == f"/admin/usage/{item['id']}/rerun"
 
 
-def test_admin_usage_rerun_prefills_index_form(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+@pytest.mark.parametrize("stored_pmids_text", ["111\n222", "222"])
+def test_admin_usage_rerun_prefills_index_form(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, stored_pmids_text: str
+) -> None:
     from app import main as main_module
 
     monkeypatch.setenv("ECHIDNA_ADMIN_USER", "admin")
@@ -744,7 +747,7 @@ def test_admin_usage_rerun_prefills_index_form(monkeypatch: pytest.MonkeyPatch, 
         all_years=False,
         include_preprints=False,
         excluded_type_terms=["editorial", "custom type", "preprint"],
-        submitted_pmids_text="111\n222",
+        submitted_pmids_text=stored_pmids_text,
         uploaded_filename="pmids.txt",
         uploaded_size_bytes=8,
         parsed_pmids=["111", "222"],
@@ -760,7 +763,7 @@ def test_admin_usage_rerun_prefills_index_form(monkeypatch: pytest.MonkeyPatch, 
     assert "Original upload" in response.text
     assert 'value="Laura Donlin"' in response.text
     assert 'value="0000-0002-1428-090X"' in response.text
-    assert '>111\n222</textarea>' in response.text
+    assert '>222</textarea>' in response.text
     assert 'name="seed_pmids" type="hidden" value="111"' in response.text
     assert 'name="default_excluded_types" value="editorial" checked' in response.text
     assert 'name="extra_excluded_types"' in response.text
@@ -899,7 +902,10 @@ def test_disambiguate_merges_litsense_only_pmids_into_verification_flow(
     assert tags_by_pmid["222"] == {"litsense"}
 
 
-def test_disambiguate_tags_seed_and_manual_pmids_separately(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+@pytest.mark.parametrize("include_manual", [False, True])
+def test_disambiguate_tags_seed_and_manual_pmids_separately(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, include_manual: bool
+) -> None:
     from app import main as main_module
 
     monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
@@ -915,10 +921,10 @@ def test_disambiguate_tags_seed_and_manual_pmids_separately(monkeypatch: pytest.
             "start_year": "2020",
             "end_year": "2026",
             "all_years": "on",
-            "pmids": "111\n222",
-            "seed_pmids": "111\n333",
+            "pmids": "222" if include_manual else "",
+            "seed_pmids": "111",
         },
-        files={"pmid_file": ("pmids.txt", "111\n333", "text/plain")},
+        files={"pmid_file": ("pmids.txt", "111\n333", "text/plain")} if include_manual else None,
         follow_redirects=False,
     )
 
@@ -926,12 +932,10 @@ def test_disambiguate_tags_seed_and_manual_pmids_separately(monkeypatch: pytest.
     assert _wait_for_disambiguation_job(client, run_id)["status"] == "completed"
     run = main_module._load_run_from_disk(run_id)
     assert run is not None
-    assert {citation.pmid: citation.source_tags for citation in run.citations} == {
-        "111": {"qvr", "litsense"},
-        "222": {"user"},
-        "333": {"user"},
-        "444": {"litsense"},
-    }
+    expected_tags = {"111": {"qvr", "litsense"}, "444": {"litsense"}}
+    if include_manual:
+        expected_tags.update({"222": {"user"}, "333": {"user"}})
+    assert {citation.pmid: citation.source_tags for citation in run.citations} == expected_tags
     result = client.get(f"/runs/{run_id}")
     assert ">QVR</span>" in result.text
 

@@ -435,7 +435,8 @@
         <label for="pi_seed">Import PI Seed (optional)</label>
         <input id="pi_seed" type="file" accept=".json,application/json">
         <input id="seed_pmids" name="seed_pmids" type="hidden" value="{{ seed_pmids }}">
-        <p id="pi_seed_status" role="status" hidden></p>
+        <p id="pi_seed_status" role="status" {% if not seed_pmids %}hidden{% endif %}>{% if seed_pmids %}{{ seed_pmids.split() | length }} QVR PMIDs loaded.{% endif %}</p>
+        <button type="button" id="clear_seed_pmids" class="secondary-button" {% if not seed_pmids %}hidden{% endif %}>Remove QVR PMIDs</button>
         <div id="pi_seed_details" hidden>
           <label for="pi_seed_affiliation">Seed Affiliation</label>
           <textarea id="pi_seed_affiliation" rows="5" readonly></textarea>
@@ -501,7 +502,7 @@
           </label>
         </div>
 
-        <label for="pmids">PMID List</label>
+        <label for="pmids">PMID List (manual entry)</label>
         <textarea id="pmids" name="pmids" rows="10"
           placeholder="One PMID per line, or pasted text containing PMIDs">{{ pmids }}</textarea>
 
@@ -551,7 +552,7 @@
           </div>
           <p>Use this page to start a new run.</p>
           <ul>
-            <li>Import a PI seed JSON file to fill the author name, ORCiD, and PMID list and display the seed affiliation.</li>
+            <li>Import a PI seed JSON file to fill the author name and ORCiD and load QVR PMIDs separately from the manual PMID List.</li>
             <li>Enter the author name (and optional ORCiD).</li>
             <li>Accepted name formats include: <code>Anthony Fauci</code>, <code>Fauci A</code>, <code>Fauci AS</code>,
               <code>Fauci, Anthony</code>, and <code>Fauci, A</code>.
@@ -647,6 +648,17 @@
 
     const piSeedInput = document.getElementById("pi_seed");
     const piSeedStatus = document.getElementById("pi_seed_status");
+    const seedPmidsInput = document.getElementById("seed_pmids");
+    const clearSeedPmids = document.getElementById("clear_seed_pmids");
+    const piSeedDetails = document.getElementById("pi_seed_details");
+    clearSeedPmids.addEventListener("click", () => {
+      piSeedInput.value = "";
+      seedPmidsInput.value = "";
+      piSeedDetails.hidden = true;
+      clearSeedPmids.hidden = true;
+      piSeedStatus.textContent = "QVR PMIDs removed.";
+      piSeedStatus.classList.remove("error");
+    });
     piSeedInput.addEventListener("change", async () => {
       const file = piSeedInput.files[0];
       if (!file) {
@@ -665,15 +677,14 @@
         }
         authorNameInput.value = seed.full_pi_name.trim();
         authorOrcidInput.value = seed.orcid.trim();
-        const pmidText = seed.pmids.join("\n");
-        document.getElementById("pmids").value = pmidText;
-        document.getElementById("seed_pmids").value = pmidText;
-        document.getElementById("pmid_file").value = "";
+        const importedPmids = [...new Set(seed.pmids)];
+        seedPmidsInput.value = importedPmids.join("\n");
+        clearSeedPmids.hidden = false;
         document.getElementById("pi_seed_affiliation").value = seed.affiliation;
-        document.getElementById("pi_seed_details").hidden = !seed.affiliation.trim();
+        piSeedDetails.hidden = !seed.affiliation.trim();
         clearOrcidSearchResults();
         setOrcidSearchStatus("");
-        piSeedStatus.textContent = `Imported ${seed.pmids.length} PMIDs. Review the fields before continuing.`;
+        piSeedStatus.textContent = `${importedPmids.length} QVR PMIDs loaded.`;
         piSeedStatus.classList.remove("error");
       } catch {
         if (piSeedInput.files[0] !== file) {
