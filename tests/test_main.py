@@ -451,7 +451,7 @@ def test_fetch_citation_chunks_parallel_preserves_chunk_order(monkeypatch) -> No
 
 def test_with_row_render_fields_includes_source_badges() -> None:
     citation = _citation("202")
-    citation.source_tags = {"user", "litsense"}
+    citation.source_tags = {"qvr", "user", "litsense"}
     analysis = AnalysisResult(
         rows=[
             ReportRow(
@@ -472,15 +472,19 @@ def test_with_row_render_fields_includes_source_badges() -> None:
 
     rows = _with_row_render_fields(
         analysis,
-        orcid_identifier_matches={},
+        orcid_identifier_matches={"202": ["pmid"]},
         orcid_affiliation_matches={},
-        target_orcid="",
+        target_orcid="0000-0002-1428-090X",
         orcid_identifier_checked=False,
     )
 
     source_badges = cast(list[dict[str, object]], rows[0]["source_badges"])
     labels = [str(item["label"]) for item in source_badges]
-    assert labels == ["user", "litsense"]
+    assert labels == ["QVR", "user", "litsense"]
+    assert "QVR" in str(source_badges[0]["title"])
+    assert "user-supplied" in str(source_badges[1]["title"])
+    assert "NCBI’s LitSense" in str(source_badges[2]["title"])
+    assert "orcid.org (matched by PMID)" in str(rows[0]["orcid_badge_title"])
 
 
 def test_apply_uncertain_selection_and_corrections_applies_mode_only_to_included_rows() -> None:
@@ -966,7 +970,7 @@ def test_disambiguate_tags_seed_and_manual_pmids_separately(
     assert {citation.pmid: citation.source_tags for citation in run.citations} == expected_tags
     result = client.get(f"/runs/{run_id}")
     assert ">QVR</span>" in result.text
-    assert 'title="Matches the affiliation in the PI seed">QVR</span>' in result.text
+    assert 'title="Matches the affiliation pulled from QVR via the imported PI seed file.">QVR</span>' in result.text
 
 
 @pytest.mark.parametrize(

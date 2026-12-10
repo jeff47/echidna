@@ -123,17 +123,17 @@ CITATION_SOURCE_BADGE_META: dict[str, dict[str, str]] = {
     "qvr": {
         "label": "QVR",
         "class": "source-badge source-qvr",
-        "title": "Citation imported from a PI seed file",
+        "title": "Publication pulled from QVR via the imported PI seed file.",
     },
     "user": {
         "label": "user",
         "class": "source-badge source-user",
-        "title": "Citation added from PMID text or file",
+        "title": "Publication found in the user-supplied PMID list or text file.",
     },
     "litsense": {
         "label": "litsense",
         "class": "source-badge source-litsense",
-        "title": "Citation added from LitSense",
+        "title": "Publication found by NCBI’s LitSense author search for PubMed publications.",
     },
 }
 
@@ -307,13 +307,13 @@ def _orcid_badge_title(
 ) -> str:
     if has_identifier_match:
         if identifier_label:
-            return f"Citation added from ORCiD record (matched by {identifier_label})"
-        return "Citation added from ORCiD record"
+            return f"Publication found in the author’s record on orcid.org (matched by {identifier_label})."
+        return "Publication found in the author’s record on orcid.org."
     if affiliation_level and affiliation_label:
-        return f"ORCiD affiliation {affiliation_level}: {affiliation_label}"
+        return f"Affiliation matched to the author’s record on orcid.org ({affiliation_level}): {affiliation_label}"
     if affiliation_level:
-        return f"ORCiD affiliation {affiliation_level} match"
-    return "ORCiD match"
+        return f"Affiliation matched to the author’s record on orcid.org ({affiliation_level})."
+    return "Matched to the author’s record on orcid.org."
 
 
 def _citation_source_badges(citation: Citation) -> list[dict[str, str]]:
