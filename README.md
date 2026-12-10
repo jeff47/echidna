@@ -56,7 +56,7 @@ Save one JSON object per PI in a `.json` file. Include all four fields.
 | `orcid` | A string containing an ORCID in hyphenated form or as an ORCID URL. Use `""` if unknown. |
 | `pmids` | An array of quoted, digit-only PMID strings. Use `[]` if none are available. The run accepts up to 500 distinct submitted PMIDs across the seed, text box, and text upload. |
 
-On the start page, choose **Import PI Seed** and select the file. The import fills the editable author name and ORCID and displays the affiliation for reference. The imported PMID count appears next to the seed control. Use **Remove QVR PMIDs** to clear the seed list or import another seed to replace it.
+On the start page, choose **Import PI Seed** and select the file. The import fills the editable author name, ORCID, and affiliation. Update or clear the affiliation before choosing **Find author matches**. Step 1 uses the submitted affiliation to highlight matching institutions. The imported PMID count appears next to the seed control. Use **Remove QVR PMIDs** to clear the seed list or import another seed to replace it.
 
 Use **Paste PMIDs** or upload a PMID text file to add publications. The seed list is submitted separately and carries the **QVR** badge, including duplicates in the manual sources. Additional PMIDs from the text box or text upload carry the **user** badge. LitSense can add a badge independently. Set the year and publication filters, then choose **Find author matches**.
 

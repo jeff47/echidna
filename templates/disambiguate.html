@@ -179,7 +179,7 @@
             <div class="muted">Affiliations:
               {% if affiliation_rows %}
                 {% for affiliation in affiliation_rows %}
-                  {{ affiliation.name }}{% if affiliation.seed_match %}<span class="source-badge source-qvr" title="Matches the affiliation pulled from QVR via the imported PI seed file.">QVR</span>{% endif %}{% if affiliation.matched %}<a class="{{ affiliation.badge_class }}" href="{{ affiliation.orcid_record_url }}" target="_blank" rel="noopener" title="{{ affiliation.badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}{% if not loop.last %} | {% endif %}
+                  {{ affiliation.name }}{% if affiliation.seed_match %}<span class="source-badge source-qvr" title="Matches the seed affiliation submitted for this query.">QVR</span>{% endif %}{% if affiliation.matched %}<a class="{{ affiliation.badge_class }}" href="{{ affiliation.orcid_record_url }}" target="_blank" rel="noopener" title="{{ affiliation.badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}{% if not loop.last %} | {% endif %}
                 {% endfor %}
               {% else %}
                 {{ cluster.affiliations|join(' | ') }}

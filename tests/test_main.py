@@ -812,7 +812,10 @@ def test_admin_usage_rerun_prefills_index_form(
     assert 'value="0000-0002-1428-090X"' in response.text
     assert '>222</textarea>' in response.text
     assert 'name="seed_pmids" type="hidden" value="111"' in response.text
-    assert "University of Kansas Medical Center\nKansas City, KS</textarea>" in response.text
+    assert (
+        '<textarea id="pi_seed_affiliation" name="seed_affiliation" rows="5">'
+        "University of Kansas Medical Center\nKansas City, KS</textarea>"
+    ) in response.text
     assert 'name="default_excluded_types" value="editorial" checked' in response.text
     assert 'name="extra_excluded_types"' in response.text
     assert "custom type" in response.text
@@ -994,7 +997,7 @@ def test_disambiguate_tags_seed_and_manual_pmids_separately(
     assert {citation.pmid: citation.source_tags for citation in run.citations} == expected_tags
     result = client.get(f"/runs/{run_id}")
     assert ">QVR</span>" in result.text
-    assert 'title="Matches the affiliation pulled from QVR via the imported PI seed file.">QVR</span>' in result.text
+    assert 'title="Matches the seed affiliation submitted for this query.">QVR</span>' in result.text
 
 
 @pytest.mark.parametrize(
