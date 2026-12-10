@@ -60,6 +60,8 @@ On the start page, choose **Import PI Seed** and select the file. The import fil
 
 Use **Paste PMIDs** or upload a PMID text file to add publications. The seed list is submitted separately and carries the **QVR** badge, including duplicates in the manual sources. Additional PMIDs from the text box or text upload carry the **user** badge. LitSense can add a badge independently. Set the year and publication filters, then choose **Find author matches**.
 
+Choose **Clear** to empty the query inputs and restore the default publication filters.
+
 With no submitted PMIDs, ECHIDNA can search LitSense using the investigator’s ORCID. If the ORCID is unknown, supply at least one PMID.
 
 In Step 1, look for the **QVR** badge next to institutions that match the seed after normalization. Use the badge as a hint when confirming the author’s clusters.

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a **Clear** button to reset the query inputs and publication filters on the start page.
 - Added [PI seed JSON import](README.md#pi-seed-json-format) to prefill editable author name, ORCID, and affiliation fields and load curated PMIDs separately from manual input.
 - Highlighted Step 1 institutions that match the normalized seed affiliation.
 - Added the **QVR** badge for seed PMIDs and preserved provenance in diagnostic replays. Additional pasted or uploaded PMIDs use the **user** badge.

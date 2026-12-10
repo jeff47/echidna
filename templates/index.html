@@ -205,6 +205,18 @@
       cursor: pointer;
     }
 
+    .query-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      margin-top: 1rem;
+    }
+
+    .query-actions button {
+      margin-top: 0;
+    }
+
     .error {
       color: #b42318;
       margin-top: 0.5rem;
@@ -547,13 +559,17 @@
           </details>
         </fieldset>
 
-        <button type="submit">Find author matches</button>
+        <div class="query-actions">
+          <button type="submit">Find author matches</button>
+          <button type="submit" form="clear-query-form" class="secondary-button">Clear</button>
+        </div>
         <p class="muted orcid-search-note">
           Diagnostic note: ECHIDNA stores the submitted author name, PMID text or uploaded file contents, parsed PMID
           list, and run outcome so runs can be reproduced and debugged. These records are not linked to client IP
           addresses or user accounts.
         </p>
       </form>
+      <form id="clear-query-form" method="get" action="/"></form>
 
       <div id="help-overlay" class="help-overlay" hidden>
         <div class="help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title">
