@@ -2169,9 +2169,11 @@ def format_summary(
     detail = _first_senior_detail(first_senior)
     summary = (
         f"Peer-reviewed Publications ({window_label}): {total} total, "
-        f"{len(first_senior)} 1st/Sr author ({detail}). "
-        f"In addition: {review_senior_total} review(s) as Sr author"
+        f"{len(first_senior)} 1st/Sr author"
     )
+    if detail:
+        summary += f" ({detail})"
+    summary += f". In addition: {review_senior_total} review(s) as Sr author"
     if preprint_total:
         summary += f"; {preprint_total} preprint(s)"
     summary += "."
@@ -2228,9 +2230,6 @@ def _journal_display_name(journal: str) -> str:
 
 
 def _first_senior_detail(rows: list[ReportRow]) -> str:
-    if not rows:
-        return "none"
-
     grouped: dict[str, list[int]] = defaultdict(list)
     for row in rows:
         year = row.citation.print_year
@@ -2279,4 +2278,4 @@ def _first_senior_detail(rows: list[ReportRow]) -> str:
     if other_count:
         parts.append(f"{other_count} other")
 
-    return "; ".join(parts) if parts else "none"
+    return "; ".join(parts)

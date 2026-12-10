@@ -1203,6 +1203,7 @@ def test_format_summary_all_years_label() -> None:
     ]
     summary = format_summary(rows, None, None)
     assert "Peer-reviewed Publications (all years):" in summary
+    assert "1 total, 0 1st/Sr author. In addition:" in summary
 
 
 def _row_summary(
