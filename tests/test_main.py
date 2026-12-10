@@ -1354,6 +1354,18 @@ def test_final_report_links_superseded_preprints_to_published_versions(
         assert row_order == ["333", "222", "111"]
         assert 'id="report-pmid-111" class="excluded nested-preprint"' in response.text
         assert '<a href="#report-pmid-222">PMID 222</a>' in response.text
+        corrected = TestClient(fastapi_app).post(
+            "/report-correct",
+            data={
+                "run_id": "a" * 32,
+                "selected_cluster_ids": "cluster-a",
+                "correction_entries": ["333::exclude", "222::first_senior_author", "111::exclude"],
+            },
+        )
+        assert corrected.status_code == 200
+        assert 'id="report-pmid-333" class="excluded"' in corrected.text
+        assert 'data-applied-status="excluded" aria-live="polite">excluded</td>' in corrected.text
+        assert 'id="report-pmid-111" class="excluded nested-preprint"' in corrected.text
     else:
         assert row_order == ["111", "333"]
         assert '<a href="https://pubmed.ncbi.nlm.nih.gov/222/">PMID 222</a>' in response.text

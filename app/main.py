@@ -392,19 +392,7 @@ def _orcid_row_fields(
     }
 
 def _default_correction_mode(row: Any) -> str:
-    if not row.include:
-        return "exclude"
-    if row.is_preprint:
-        return "first_senior_preprint" if (row.counted_first or row.counted_senior) else "coauthor_preprint"
-    if row.is_review and row.counted_review_senior:
-        return "first_senior_review"
-    if row.is_review:
-        return "coauthor_review"
-    if row.counted_first or row.counted_senior:
-        return "first_senior_author"
-    if row.counted_overall:
-        return "coauthor"
-    return "exclude"
+    return _counted_mode_from_flags(row) if row.include else "exclude"
 
 
 def _counted_as_category(row: Any) -> str:
@@ -590,7 +578,7 @@ def _with_row_render_fields(
                         if row.include and not row.counted_overall and row.is_preprint
                         else (
                             "excluded (superseded preprint)"
-                            if row.preprint_superseded_by
+                            if not row.include and row.preprint_superseded_by
                             else ("included" if row.include else "excluded")
                         )
                     )
@@ -667,7 +655,7 @@ def _rebuild_analysis_with_overrides(
     corrections_by_pmid = _parse_correction_entries(correction_entries)
     for row in analysis.rows:
         mode = corrections_by_pmid.get(row.citation.pmid)
-        if not mode:
+        if not mode or mode == _default_correction_mode(row):
             continue
         _apply_correction_mode(row, mode)
 

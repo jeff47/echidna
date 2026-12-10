@@ -224,7 +224,7 @@
       </div>
     {% endif %}
 
-    <form method="post" action="/report-correct">
+    <form id="report-corrections" method="post" action="/report-correct" autocomplete="off">
       <input type="hidden" name="run_id" value="{{ run_id }}">
       <input type="hidden" name="pmid_filter_enabled" value="{{ pmid_filter_enabled }}">
       {% for cluster_id in selected_cluster_ids %}
@@ -244,6 +244,7 @@
         <button type="submit">Apply corrections</button>
         <button type="submit" name="download" value="xlsx">Download Excel</button>
       </div>
+      <p id="pending-corrections" class="summary-disclaimer" role="status" hidden>Apply corrections to update the summary.</p>
 
       <p class="table-hint report-results-hint">Scroll for more columns.</p>
       <div class="table-scroll" tabindex="0" role="region" aria-label="Publication results">
@@ -327,7 +328,7 @@
                     </select>
                   </td>
                   <td>{{ row.role_source }}</td>
-                  <td>{{ row.status_label }}</td>
+                  <td class="correction-status" data-applied-status="{{ row.status_label }}" aria-live="polite">{{ row.status_label }}</td>
                   <td>{{ row.notes }}</td>
                 </tr>
               {% endfor %}
@@ -405,6 +406,35 @@
     if (event.key === "Escape") {
       closeHelp();
     }
+  });
+
+  const correctionForm = document.getElementById("report-corrections");
+  const correctionSelects = correctionForm.querySelectorAll('select[name="correction_entries"]');
+  const pendingCorrections = document.getElementById("pending-corrections");
+
+  function updateCorrectionStatus(select) {
+    const statusCell = select.closest("tr").querySelector(".correction-status");
+    const selectedOption = select.selectedOptions[0];
+    if (selectedOption.defaultSelected) {
+      statusCell.textContent = statusCell.dataset.appliedStatus;
+    } else {
+      statusCell.textContent = select.value.endsWith("::exclude") ? "Exclude on apply" : "Include on apply";
+    }
+  }
+
+  function updatePendingCorrections() {
+    pendingCorrections.hidden = !Array.from(correctionSelects).some(select => !select.selectedOptions[0].defaultSelected);
+  }
+
+  for (const select of correctionSelects) {
+    select.addEventListener("change", () => {
+      updateCorrectionStatus(select);
+      updatePendingCorrections();
+    });
+  }
+  window.addEventListener("pageshow", () => {
+    correctionSelects.forEach(updateCorrectionStatus);
+    updatePendingCorrections();
   });
 
   const copySummaryBtn = document.getElementById("copy-summary-btn");
