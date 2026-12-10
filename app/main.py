@@ -32,6 +32,8 @@ from app.logic import (
     default_excluded_type_terms,
     format_summary,
     has_confident_definitive_match,
+    is_review_article,
+    normalize_publication_type,
     parse_type_terms,
     parse_pmids,
     parse_target_name,
@@ -502,6 +504,13 @@ def _with_row_render_fields(
         counted_as = _counted_as_category(row)
         counted_as_report = counted_as if row.include else "exclude"
         counted_mode = _counted_mode_from_flags(row)
+        if is_review_article(row.citation):
+            publication_types = "Review"
+        else:
+            publication_types = ", ".join(
+                value for value in row.citation.publication_types
+                if not normalize_publication_type(value).startswith("research support")
+            ) or "(unknown)"
         notes = list(row.citation.notes) + list(row.uncertainty_reasons)
         if row.preprint_superseded_by:
             notes.append(
@@ -545,7 +554,7 @@ def _with_row_render_fields(
                 "authors": _to_author_list(row.citation),
                 "authors_html": _to_author_list_html(row.citation, row.matched_positions),
                 "source_badges": _citation_source_badges(row.citation),
-                "publication_types": ", ".join(row.citation.publication_types) if row.citation.publication_types else "(unknown)",
+                "publication_types": publication_types,
                 "counted_as": counted_as,
                 "counted_as_report": counted_as_report,
                 "correction_default": _default_correction_mode(row),

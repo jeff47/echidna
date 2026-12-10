@@ -487,6 +487,30 @@ def test_with_row_render_fields_includes_source_badges() -> None:
     assert "orcid.org (matched by PMID)" in str(rows[0]["orcid_badge_title"])
 
 
+@pytest.mark.parametrize(
+    ("publication_types", "display"),
+    [
+        (["Journal Article", "Review", "Research Support"], "Review"),
+        (["Journal Article", "Clinical Trial"], "Journal Article, Clinical Trial"),
+        (
+            ["Journal Article", "Research Support, N.I.H., Extramural", "Research Support, Non-U.S. Gov't"],
+            "Journal Article",
+        ),
+        (["Research Support, N.I.H., extramural"], "(unknown)"),
+        (["Research Support"], "(unknown)"),
+        ([], "(unknown)"),
+    ],
+)
+def test_report_publication_type_display(publication_types: list[str], display: str) -> None:
+    citation = _citation("202")
+    citation.publication_types = publication_types
+    row = ReportRow(citation=citation, counted_overall=True, counted_first=False, counted_senior=False)
+
+    rendered = _with_row_render_fields(AnalysisResult(rows=[row], uncertain_indices=[]))
+
+    assert rendered[0]["publication_types"] == display
+
+
 def test_apply_uncertain_selection_and_corrections_applies_mode_only_to_included_rows() -> None:
     uncertain_included = ReportRow(
         citation=_citation("401"),
