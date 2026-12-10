@@ -1,0 +1,7 @@
+<nav class="workflow-steps" aria-label="Publication counting progress">
+  <ol>
+    {% for step, label in [("start", "Set up query"), ("author", "Confirm author"), ("review", "Review if needed"), ("report", "Publication report")] %}
+      <li{% if workflow_step == step %} aria-current="step"{% endif %}>{{ label }}</li>
+    {% endfor %}
+  </ol>
+</nav>

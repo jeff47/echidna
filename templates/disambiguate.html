@@ -125,10 +125,13 @@
       cursor: pointer;
     }
   </style>
+  {% include "_workflow_styles.html" %}
 </head>
 <body>
 <main>
   <div class="card">
+    {% set workflow_step = "author" %}
+    {% include "_workflow_steps.html" %}
     <div class="header-row"><h1>Step 1: Confirm Author Identity</h1><a id="help-link" class="help-icon" href="#help-overlay" aria-label="Open help" title="Help">?</a></div>
     <p>Author: <strong>{{ author_name }}</strong>{% if target_orcid %} | ORCiD: <strong><a href="https://orcid.org/{{ target_orcid }}" target="_blank" rel="noopener">{{ target_orcid }}</a></strong>{% endif %} | Window: {{ year_window_label }}</p>
     {% if seed_affiliation %}
@@ -156,6 +159,10 @@
       <p class="muted">{{ orcid_sync_error }}</p>
     {% endif %}
 
+    {% if clusters %}
+      <p class="section-hint">Keep the author groups that belong to this investigator. Expand a group to check its publications.</p>
+    {% endif %}
+
     {% if not clusters %}
       <p>No author matches found in supplied PMIDs.</p>
     {% else %}
@@ -180,69 +187,77 @@
             </div>
             {% set cluster_rows = cluster_citation_rows.get(cluster.cluster_id, []) %}
             {% if cluster_rows %}
-              <table class="subtable">
-                <thead>
-                  <tr>
-                    <th>Year</th>
-                    <th>Journal</th>
-                    <th>Title</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {% for row in cluster_rows %}
-                    <tr>
-                      <td>{{ row.year if row.year else 'n/a' }}</td>
-                      <td>{{ row.journal }}</td>
-                      <td><a href="{{ row.pmid_link }}" target="_blank" rel="noopener">{{ row.title }}</a>{% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}{% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}</td>
-                    </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
+              <details>
+                <summary>View publications ({{ cluster_rows | length }})</summary>
+                <div class="table-scroll" tabindex="0" role="region" aria-label="Cluster publications">
+                  <table class="subtable">
+                      <thead>
+                        <tr>
+                          <th>Year</th>
+                          <th>Journal</th>
+                          <th>Title</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {% for row in cluster_rows %}
+                          <tr>
+                            <td>{{ row.year if row.year else 'n/a' }}</td>
+                            <td>{{ row.journal }}</td>
+                            <td><a href="{{ row.pmid_link }}" target="_blank" rel="noopener">{{ row.title }}</a>{% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}{% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}</td>
+                          </tr>
+                        {% endfor %}
+                      </tbody>
+                  </table>
+                </div>
+              </details>
             {% endif %}
           </div>
         {% endfor %}
         {% if excluded_citation_rows_by_type %}
-          <h2 id="excluded-citations">Excluded Citations (Optional Override)</h2>
-          <p class="muted">These matched citations were excluded before disambiguation by publication-type filters. Check any citation below to force include it in downstream analysis.</p>
-          <details class="excluded-group" {% if excluded_citation_rows_by_type %}open{% endif %}>
+          <h2 id="excluded-citations">Excluded publications</h2>
+          <p class="muted">These publications match the author but were filtered out by publication type. Expand the list to include an individual publication.</p>
+          <details class="excluded-group">
             <summary>Excluded By Publication Type ({{ excluded_citation_rows_by_type|length }})</summary>
             <div class="group-body">
               {% if excluded_citation_rows_by_type %}
                 <div class="scroll-table-window">
-                  <table class="subtable">
-                    <thead>
-                      <tr>
-                        <th>Force Include</th>
-                        <th>Year</th>
-                        <th>Journal</th>
-                        <th>Title</th>
-                        <th>PMID / PMCID</th>
-                        <th>Source</th>
-                        <th>Exclusion Reason</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {% for row in excluded_citation_rows_by_type %}
-                        <tr class="excluded">
-                          <td><input type="checkbox" name="selected_excluded_pmids" value="{{ row.pmid }}" {% if row.pmid in selected_excluded_pmids %}checked{% endif %}></td>
-                          <td>{{ row.year if row.year else 'n/a' }}</td>
-                          <td>{{ row.journal }}</td>
-                          <td><a href="{{ row.pmid_link }}" target="_blank" rel="noopener">{{ row.title }}</a></td>
-                          <td>
-                            <a href="{{ row.pmid_link }}" target="_blank" rel="noopener">PMID {{ row.pmid }}</a>
-                            {% if row.pmcid %}<br><a href="{{ row.pmcid_link }}" target="_blank" rel="noopener">{{ row.pmcid }}</a>{% endif %}
-                          </td>
-                          <td class="source-cell">
-                            <div class="source-stack">
-                              {% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}
-                              {% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}
-                            </div>
-                          </td>
-                          <td>{{ row.reason }}</td>
-                        </tr>
-                      {% endfor %}
-                    </tbody>
-                  </table>
+                  <p class="table-hint">Scroll for more columns.</p>
+                  <div class="table-scroll" tabindex="0" role="region" aria-label="Publications excluded by type">
+                    <table class="subtable publication-table">
+                        <thead>
+                          <tr>
+                            <th>Force Include</th>
+                            <th>Year</th>
+                            <th>Journal</th>
+                            <th>Title</th>
+                            <th>PMID / PMCID</th>
+                            <th>Source</th>
+                            <th>Exclusion Reason</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {% for row in excluded_citation_rows_by_type %}
+                            <tr class="excluded">
+                              <td><input type="checkbox" name="selected_excluded_pmids" value="{{ row.pmid }}" {% if row.pmid in selected_excluded_pmids %}checked{% endif %}></td>
+                              <td>{{ row.year if row.year else 'n/a' }}</td>
+                              <td>{{ row.journal }}</td>
+                              <td><a href="{{ row.pmid_link }}" target="_blank" rel="noopener">{{ row.title }}</a></td>
+                              <td>
+                                <a href="{{ row.pmid_link }}" target="_blank" rel="noopener">PMID {{ row.pmid }}</a>
+                                {% if row.pmcid %}<br><a href="{{ row.pmcid_link }}" target="_blank" rel="noopener">{{ row.pmcid }}</a>{% endif %}
+                              </td>
+                              <td class="source-cell">
+                                <div class="source-stack">
+                                  {% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}
+                                  {% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}
+                                </div>
+                              </td>
+                              <td>{{ row.reason }}</td>
+                            </tr>
+                          {% endfor %}
+                        </tbody>
+                    </table>
+                  </div>
                 </div>
               {% else %}
                 <p class="muted">No matched citations were excluded by publication type.</p>
@@ -250,41 +265,46 @@
             </div>
           </details>
         {% endif %}
-        <button type="submit">Continue</button>
+        <button type="submit">Confirm author groups</button>
       </form>
 
       {% if missing_affiliation_rows %}
-        <h2>Affiliation Gaps (Debug)</h2>
-        <p class="muted">These matched citations had no affiliation for the matched author. Reason column shows why.</p>
-        <table>
-          <thead>
-            <tr>
-              <th>Cluster</th>
-              <th>PMID / PMCID</th>
-              <th>Year</th>
-              <th>Source</th>
-              <th>Affiliation</th>
-              <th>Reason</th>
-              <th>Notes</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for row in missing_affiliation_rows %}
-              <tr class="warn">
-                <td>{{ row.cluster_label }}</td>
-                <td>
-                  <a href="{{ row.pmid_link }}" target="_blank" rel="noopener">PMID {{ row.pmid }}</a>{% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}{% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}
-                  {% if row.pmcid %}<br><a href="{{ row.pmcid_link }}" target="_blank" rel="noopener">{{ row.pmcid }}</a>{% endif %}
-                </td>
-                <td>{{ row.year if row.year else 'n/a' }}</td>
-                <td>{{ row.source_for_roles }}</td>
-                <td>{{ row.affiliation }}</td>
-                <td>{{ row.missing_reason }}</td>
-                <td>{{ row.notes }}</td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+        <details>
+          <summary>Publications with missing affiliations ({{ missing_affiliation_rows | length }})</summary>
+        <p class="muted">These records have no affiliation for the matched author. See the Reason column for details.</p>
+        <p class="table-hint">Scroll for more columns.</p>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Missing affiliations">
+          <table class="publication-table">
+              <thead>
+                <tr>
+                  <th>Cluster</th>
+                  <th>PMID / PMCID</th>
+                  <th>Year</th>
+                  <th>Source</th>
+                  <th>Affiliation</th>
+                  <th>Reason</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in missing_affiliation_rows %}
+                  <tr class="warn">
+                    <td>{{ row.cluster_label }}</td>
+                    <td>
+                      <a href="{{ row.pmid_link }}" target="_blank" rel="noopener">PMID {{ row.pmid }}</a>{% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}{% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}
+                      {% if row.pmcid %}<br><a href="{{ row.pmcid_link }}" target="_blank" rel="noopener">{{ row.pmcid }}</a>{% endif %}
+                    </td>
+                    <td>{{ row.year if row.year else 'n/a' }}</td>
+                    <td>{{ row.source_for_roles }}</td>
+                    <td>{{ row.affiliation }}</td>
+                    <td>{{ row.missing_reason }}</td>
+                    <td>{{ row.notes }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+          </table>
+        </div>
+        </details>
       {% endif %}
     {% endif %}
 
@@ -299,7 +319,7 @@
           <li>Review each cluster label, years, affiliations, and sample publications.</li>
           <li>Leave checked only the correct cluster(s) for this author.</li>
           <li>Optional: force-include excluded citations if you want them considered downstream.</li>
-          <li>Select <strong>Continue</strong> to move to citation-level selection/review.</li>
+          <li>Select <strong>Confirm author groups</strong> to move to citation-level selection/review.</li>
         </ul>
         <div class="help-actions">
           <button type="button" id="help-dismiss">Close</button>

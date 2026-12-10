@@ -81,7 +81,7 @@
       padding: 0.6rem;
       border: 1px solid var(--border);
       border-radius: 8px;
-      font-size: 1rem;
+      font: inherit;
       background: white;
     }
 
@@ -90,7 +90,6 @@
     }
 
     .author-input {
-      max-width: 22rem;
       font-size: 0.92rem;
       padding: 0.5rem;
     }
@@ -102,8 +101,8 @@
 
     .identity-row {
       display: grid;
-      grid-template-columns: minmax(12rem, 15.5rem) minmax(12rem, 18rem);
-      gap: 0.6rem;
+      grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+      gap: 1rem;
       align-items: end;
     }
 
@@ -295,9 +294,6 @@
         align-items: stretch;
       }
 
-      .author-input {
-        max-width: 100%;
-      }
     }
 
     .header-row {
@@ -411,11 +407,14 @@
       cursor: pointer;
     }
   </style>
+  {% include "_workflow_styles.html" %}
 </head>
 
 <body>
   <main>
     <div class="card">
+      {% set workflow_step = "start" %}
+      {% include "_workflow_steps.html" %}
       <div class="brand">
         <img src="/echidna.jpg" alt="ECHIDNA logo">
         <div>
@@ -423,120 +422,132 @@
             <h1>ECHIDNA</h1><a id="help-link" class="help-icon" href="#help-overlay" aria-label="Open help"
               title="Help">?</a>
           </div>
-          <p class="tagline"><strong>E</strong>xtract <strong>C</strong>itations, <strong>H</strong>andle
-            <strong>I</strong>nstitutional <strong>D</strong>ata, and <strong>N</strong>ormalize
-            <strong>A</strong>uthors.
-          </p>
+          <p class="tagline">Find and count publications for a principal investigator.</p>
         </div>
       </div>
       {% if error %}<p class="error">{{ error }}</p>{% endif %}
       {% if notice %}<p>{{ notice }}</p>{% endif %}
       <form method="post" action="/disambiguate" enctype="multipart/form-data">
-        <label for="pi_seed">Import PI Seed (optional)</label>
-        <input id="pi_seed" type="file" accept=".json,application/json">
-        <input id="seed_pmids" name="seed_pmids" type="hidden" value="{{ seed_pmids }}">
-        <p id="pi_seed_status" role="status" {% if not seed_pmids %}hidden{% endif %}>{% if seed_pmids %}{{ seed_pmids.split() | length }} QVR PMIDs loaded.{% endif %}</p>
-        <button type="button" id="clear_seed_pmids" class="secondary-button" {% if not seed_pmids %}hidden{% endif %}>Remove QVR PMIDs</button>
-        <div id="pi_seed_details" {% if not seed_affiliation %}hidden{% endif %}>
-          <label for="pi_seed_affiliation">Seed Affiliation</label>
-          <textarea id="pi_seed_affiliation" name="seed_affiliation" rows="5" readonly>{{ seed_affiliation }}</textarea>
+        <div class="seed-input-panel">
+          <label for="pi_seed">Import PI seed (optional)</label>
+          <p class="section-hint" id="pi-seed-hint">Use a JSON file to load the investigator’s name, ORCID, and QVR publications.</p>
+          <input id="pi_seed" type="file" accept=".json,application/json" aria-describedby="pi-seed-hint">
+          <input id="seed_pmids" name="seed_pmids" type="hidden" value="{{ seed_pmids }}">
+          <p id="pi_seed_status" role="status" {% if not seed_pmids %}hidden{% endif %}>{% if seed_pmids %}{{ seed_pmids.split() | length }} QVR PMIDs loaded.{% endif %}</p>
+          <button type="button" id="clear_seed_pmids" class="secondary-button" {% if not seed_pmids %}hidden{% endif %}>Remove QVR PMIDs</button>
+          <div id="pi_seed_details" {% if not seed_affiliation %}hidden{% endif %}>
+            <label for="pi_seed_affiliation">Seed Affiliation</label>
+            <textarea id="pi_seed_affiliation" name="seed_affiliation" rows="5" readonly>{{ seed_affiliation }}</textarea>
+          </div>
         </div>
-        <div class="identity-row">
-          <div class="identity-field name">
-            <label for="author_name" class="author-label">Author Name</label>
-            <div class="author-name-row">
-              <input id="author_name" class="author-input" name="author_name" value="{{ author_name }}" required>
-              <button type="button" id="orcid-search-btn" class="secondary-button"
-                title="Search ORCiD by author name">Search ORCiD</button>
+
+        <fieldset class="query-section">
+          <legend>Investigator</legend>
+          <div class="identity-row">
+            <div class="identity-field name">
+              <label for="author_name" class="author-label">Author name</label>
+              <div class="author-name-row">
+                <input id="author_name" class="author-input" name="author_name" value="{{ author_name }}" required>
+                <button type="button" id="orcid-search-btn" class="secondary-button"
+                  title="Search ORCiD by author name">Search ORCiD</button>
+              </div>
+            </div>
+            <div class="identity-field orcid">
+              <label for="author_orcid" class="author-label">Author <a href="https://orcid.org/" target="_blank"
+                  rel="noopener">ORCiD</a> (Recommended)</label>
+              <input id="author_orcid" class="author-input" name="author_orcid" value="{{ author_orcid }}"
+                placeholder="0000-0000-0000-0000">
             </div>
           </div>
-          <div class="identity-field orcid">
-            <label for="author_orcid" class="author-label">Author <a href="https://orcid.org/" target="_blank"
-                rel="noopener">ORCiD</a> (Recommended)</label>
-            <input id="author_orcid" class="author-input" name="author_orcid" value="{{ author_orcid }}"
-              placeholder="0000-0000-0000-0000">
+
+          <div class="orcid-search-panel">
+            <div id="orcid-search-status" class="muted orcid-search-status" aria-live="polite"></div>
+            <p id="orcid-search-visibility-note" class="orcid-search-note" hidden>
+              Note: ORCiD fields like institution may be unavailable if the author has not made them public. You may also
+              be able to find ORCiD numbers in QVR.
+            </p>
+            <div id="orcid-search-results" class="orcid-search-results" hidden>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>ORCiD</th>
+                    <th>Institution</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="orcid-search-results-body"></tbody>
+              </table>
+            </div>
           </div>
-        </div>
+        </fieldset>
 
-        <div class="orcid-search-panel">
-          <div id="orcid-search-status" class="muted orcid-search-status" aria-live="polite"></div>
-          <p id="orcid-search-visibility-note" class="orcid-search-note" hidden>
-            Note: ORCiD fields like institution may be unavailable if the author has not made them public. You may also
-            be able to find ORCiD numbers in QVR.
-          </p>
-          <div id="orcid-search-results" class="orcid-search-results" hidden>
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>ORCiD</th>
-                  <th>Institution</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody id="orcid-search-results-body"></tbody>
-            </table>
-          </div>
-        </div>
+        <fieldset class="query-section">
+          <legend>Additional publications</legend>
+          <p class="section-hint">Add PMIDs here to supplement a seed or start a query from your own list.</p>
+          <label for="pmids">Paste PMIDs</label>
+          <textarea id="pmids" name="pmids" rows="4"
+            placeholder="One PMID per line, or pasted text containing PMIDs">{{ pmids }}</textarea>
 
-        <div class="year-row">
-          <div class="year-field">
-            <label for="start_year">Start Year</label>
-            <select id="start_year" name="start_year" class="year-select" required>
-              {% for year in year_options %}
-              <option value="{{ year }}" {% if year==start_year %}selected{% endif %}>{{ year }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div class="year-field">
-            <label for="end_year">End Year</label>
-            <select id="end_year" name="end_year" class="year-select" required>
-              {% for year in year_options %}
-              <option value="{{ year }}" {% if year==end_year %}selected{% endif %}>{{ year }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <label class="checkbox-row year-inline-toggle">
-            <input id="all_years" type="checkbox" name="all_years" value="1" {% if all_years %}checked{% endif %}>
-            Include all years (ignore year filter)
-          </label>
-        </div>
+          <label for="pmid_file">Or upload a PMID text file</label>
+          <input id="pmid_file" name="pmid_file" type="file" accept=".txt,text/plain">
+        </fieldset>
 
-        <label for="pmids">PMID List (manual entry)</label>
-        <textarea id="pmids" name="pmids" rows="10"
-          placeholder="One PMID per line, or pasted text containing PMIDs">{{ pmids }}</textarea>
-
-        <label for="pmid_file">PMID File (optional)</label>
-        <input id="pmid_file" name="pmid_file" type="file" accept=".txt,text/plain">
-
-        <label class="checkbox-row">
-          <input id="include_preprints" type="checkbox" name="include_preprints" value="1" {% if include_preprints
-            %}checked{% endif %}>
-          Include preprints?
-        </label>
-
-        <input type="hidden" name="default_excluded_types_present" value="1">
-        <details class="excluded-types-panel">
-          <summary>Publication types to exclude (non-peer reviewed excluded by default)</summary>
-          <div class="excluded-type-grid">
-            {% for type_term in default_excluded_type_options %}
-            <label class="checkbox-row excluded-type-option">
-              <input type="checkbox" name="default_excluded_types" value="{{ type_term }}" {% if type_term in
-                selected_default_excluded_types %}checked{% endif %}>
-              {{ type_term }}
+        <fieldset class="query-section">
+          <legend>Publication filters</legend>
+          <div class="year-row">
+            <div class="year-field">
+              <label for="start_year">Start Year</label>
+              <select id="start_year" name="start_year" class="year-select" required>
+                {% for year in year_options %}
+                <option value="{{ year }}" {% if year==start_year %}selected{% endif %}>{{ year }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="year-field">
+              <label for="end_year">End Year</label>
+              <select id="end_year" name="end_year" class="year-select" required>
+                {% for year in year_options %}
+                <option value="{{ year }}" {% if year==end_year %}selected{% endif %}>{{ year }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <label class="checkbox-row year-inline-toggle">
+              <input id="all_years" type="checkbox" name="all_years" value="1" {% if all_years %}checked{% endif %}>
+              Include all years
             </label>
-            {% endfor %}
           </div>
-          <label for="extra_excluded_types" class="inline-label">
-            Extra Publication Types To Ignore (optional)
-            <a href="https://www.nlm.nih.gov/mesh/pubtypes.html" target="_blank" rel="noopener">Publication type
-              reference</a>
-          </label>
-          <input id="extra_excluded_types" name="extra_excluded_types" value="{{ extra_excluded_types }}"
-            placeholder="e.g. case reports, congresses">
-        </details>
 
-        <button type="submit">Find Author Clusters</button>
+          <label class="checkbox-row">
+            <input id="include_preprints" type="checkbox" name="include_preprints" value="1" {% if include_preprints
+              %}checked{% endif %}>
+            Include preprints
+          </label>
+
+          <input type="hidden" name="default_excluded_types_present" value="1">
+          <details class="excluded-types-panel">
+            <summary>Publication types to exclude</summary>
+            <p class="section-hint">Checked types are excluded. Edit the default exclusions as needed.</p>
+            <div class="excluded-type-grid">
+              {% for type_term in default_excluded_type_options %}
+              <label class="checkbox-row excluded-type-option">
+                <input type="checkbox" name="default_excluded_types" value="{{ type_term }}" {% if type_term in
+                  selected_default_excluded_types %}checked{% endif %}>
+                {{ type_term }}
+              </label>
+              {% endfor %}
+            </div>
+            <label for="extra_excluded_types" class="inline-label">
+              Other publication types to exclude
+              <a href="https://www.nlm.nih.gov/mesh/pubtypes.html" target="_blank" rel="noopener">Publication type
+                reference</a>
+            </label>
+            <input id="extra_excluded_types" name="extra_excluded_types" value="{{ extra_excluded_types }}"
+              placeholder="e.g. case reports, congresses">
+          </details>
+        </fieldset>
+
+        <button type="submit">Find author matches</button>
         <p class="muted orcid-search-note">
           Diagnostic note: ECHIDNA stores the submitted author name, PMID text or uploaded file contents, parsed PMID
           list, and run outcome so runs can be reproduced and debugged. These records are not linked to client IP
@@ -562,9 +573,9 @@
             </li>
             <li>Set year bounds, or check all-years to ignore the year filter.</li>
             <li>Paste PMIDs or upload a text file with one PMID per line.</li>
-            <li>Use <strong>Include preprints?</strong> to include or exclude preprints, then adjust other publication
+            <li>Use <strong>Include preprints</strong> to include or exclude preprints, then adjust other publication
               type exclusions with the expandable checklist (checked by default).</li>
-            <li>Select <strong>Find Author Clusters</strong> to continue to author disambiguation.</li>
+            <li>Select <strong>Find author matches</strong> to continue to author disambiguation.</li>
             <li>For diagnostics, the app saves the submitted author name, PMID text or uploaded file contents, parsed
               PMID list, and run outcome. These records are not linked to client IP addresses or user accounts.</li>
           </ul>

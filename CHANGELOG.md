@@ -9,3 +9,4 @@
 - Treated QVR and ORCID author or publication matches as definitive when the available metadata supports a consistent first and senior authorship count. LitSense and manual input follow the existing review rules.
 - Omitted zero included preprints from the copyable report summary and added a **Start a new PI query** link to the final report.
 - Moved publication matches supported only by manual PMID input or LitSense to the top of the final report.
+- Clarified the query-to-report workflow with a progress indicator, grouped inputs, clearer review actions, and horizontally scrollable tables.

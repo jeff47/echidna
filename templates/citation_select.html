@@ -110,13 +110,16 @@
       cursor: pointer;
     }
   </style>
+  {% include "_workflow_styles.html" %}
 </head>
 <body>
 <main>
   <div class="card">
-    <div class="header-row"><h1>Step 2: Citation Selection</h1><a id="help-link" class="help-icon" href="#help-overlay" aria-label="Open help" title="Help">?</a></div>
+    {% set workflow_step = "review" %}
+    {% include "_workflow_steps.html" %}
+    <div class="header-row"><h1>Check publication matches</h1><a id="help-link" class="help-icon" href="#help-overlay" aria-label="Open help" title="Help">?</a></div>
     <p>Author: <strong>{{ author_name }}</strong>{% if target_orcid %} | ORCID: <strong>{{ target_orcid }}</strong>{% endif %} | Window: {{ year_window_label }}</p>
-    <p class="muted">Only citations requiring manual review are shown below.</p>
+    <p class="muted">Check that each publication belongs to the investigator. Clear the checkbox beside any publication you want to exclude.</p>
     {% if auto_included_pmids %}
       <p class="muted">{{ auto_included_pmids|length }} citation(s) were auto-included and are not shown.</p>
     {% endif %}
@@ -144,53 +147,56 @@
         </label>
       </div>
 
-      <table>
-        <thead>
-          <tr>
-            <th>Include</th>
-            <th>Year</th>
-            <th>Journal</th>
-            <th>Title</th>
-            <th>PMID / PMCID</th>
-            <th>Authors</th>
-            <th>Publication Type(s)</th>
-            <th>Matched Cluster(s)</th>
-            <th>Affiliation</th>
-            <th>In Window</th>
-            <th>Source</th>
-            <th>Reason for Review</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in citation_selection_rows %}
-            <tr class="{% if not row.in_window %}outwindow{% elif row.needs_review %}warn{% endif %}">
-              <td><input type="checkbox" name="selected_pmids" value="{{ row.pmid }}" checked></td>
-              <td>{{ row.year if row.year else 'n/a' }}</td>
-              <td>{{ row.journal }}</td>
-              <td>{{ row.title }}</td>
-              <td>
-                <a href="{{ row.pmid_link }}" target="_blank" rel="noopener">PMID {{ row.pmid }}</a>{% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}{% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}
-                {% if row.pmcid %}<br><a href="{{ row.pmcid_link }}" target="_blank" rel="noopener">{{ row.pmcid }}</a>{% endif %}
-              </td>
-              <td>{{ row.authors_html|safe }}</td>
-              <td>{{ row.publication_types }}</td>
-              <td>{{ row.cluster_labels }}</td>
-              <td>{{ row.affiliations }}</td>
-              <td>{% if row.in_window %}yes{% else %}no{% endif %}</td>
-              <td>{{ row.source_for_roles }}</td>
-              <td>{% if row.in_window %}{{ row.review_reason }}{% else %}Outside {{ year_window_label }} window{% endif %}</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <p class="table-hint">Scroll for more columns.</p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Publications to verify">
+        <table class="publication-table">
+            <thead>
+              <tr>
+                <th>Include</th>
+                <th>Year</th>
+                <th>Journal</th>
+                <th>Title</th>
+                <th>PMID / PMCID</th>
+                <th>Authors</th>
+                <th>Publication Type(s)</th>
+                <th>Matched Cluster(s)</th>
+                <th>Affiliation</th>
+                <th>In Window</th>
+                <th>Source</th>
+                <th>Reason for Review</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in citation_selection_rows %}
+                <tr class="{% if not row.in_window %}outwindow{% elif row.needs_review %}warn{% endif %}">
+                  <td><input type="checkbox" name="selected_pmids" value="{{ row.pmid }}" aria-label="Include PMID {{ row.pmid }}" checked></td>
+                  <td>{{ row.year if row.year else 'n/a' }}</td>
+                  <td>{{ row.journal }}</td>
+                  <td>{{ row.title }}</td>
+                  <td>
+                    <a href="{{ row.pmid_link }}" target="_blank" rel="noopener">PMID {{ row.pmid }}</a>{% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}{% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}
+                    {% if row.pmcid %}<br><a href="{{ row.pmcid_link }}" target="_blank" rel="noopener">{{ row.pmcid }}</a>{% endif %}
+                  </td>
+                  <td>{{ row.authors_html|safe }}</td>
+                  <td>{{ row.publication_types }}</td>
+                  <td>{{ row.cluster_labels }}</td>
+                  <td>{{ row.affiliations }}</td>
+                  <td>{% if row.in_window %}yes{% else %}no{% endif %}</td>
+                  <td>{{ row.source_for_roles }}</td>
+                  <td>{% if row.in_window %}{{ row.review_reason }}{% else %}Outside {{ year_window_label }} window{% endif %}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+        </table>
+      </div>
 
-      <button type="submit">Analyze Publications</button>
+      <button type="submit">Continue</button>
     </form>
 
     <div id="help-overlay" class="help-overlay" hidden>
       <div class="help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title">
         <div class="help-dialog-header">
-          <h2 id="help-title">Help: Step 2 Citation Selection</h2>
+          <h2 id="help-title">Help: Check publication matches</h2>
           <button type="button" id="help-close" class="help-close" aria-label="Close help">&times;</button>
         </div>
         <p>This page shows citations that require manual review before analysis.</p>
@@ -198,7 +204,7 @@
           <li>Keep checked the citations you want included.</li>
           <li>Use <strong>Include all visible citations</strong> to toggle all rows quickly.</li>
           <li>Review the <strong>Reason for Review</strong> column to understand uncertainty flags.</li>
-          <li>Select <strong>Analyze Publications</strong> to run counting and generate the report.</li>
+          <li>Select <strong>Continue</strong> to review any uncertain author roles or open the report.</li>
         </ul>
         <div class="help-actions">
           <button type="button" id="help-dismiss">Close</button>

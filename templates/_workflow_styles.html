@@ -1,0 +1,125 @@
+<style>
+  body {
+    background: #eef4f3;
+    color: #172c31;
+    line-height: 1.45;
+  }
+
+  main, .card, fieldset { min-width: 0; }
+  .card {
+    padding: clamp(1rem, 3vw, 2rem);
+    border-color: #d5e3e0;
+    border-radius: 18px;
+    box-shadow: 0 8px 28px #173b3810;
+  }
+
+  h1 {
+    font-size: clamp(1.55rem, 3vw, 2.1rem);
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+  }
+
+  .workflow-steps { margin-block-end: 1.25rem; }
+  .workflow-steps ol {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.35rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 0.85rem;
+  }
+
+  .workflow-steps li {
+    border-block-start: 3px solid #dbe8e5;
+    padding: 0.45rem 0.35rem 0;
+    color: #52606d;
+  }
+
+  .workflow-steps [aria-current="step"] {
+    color: #115e59;
+    border-color: #0f766e;
+    font-weight: 700;
+  }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid #0f766e;
+    outline-offset: 3px;
+  }
+
+  input[type="checkbox"] { accent-color: #0f766e; }
+  button[type="submit"]:hover { background: #115e59; }
+  summary { cursor: pointer; }
+
+  .query-section {
+    margin: 1rem 0 0;
+    padding: 0.75rem 1rem 1rem;
+    border: 1px solid #d5e3e0;
+    border-radius: 12px;
+  }
+
+  .query-section legend {
+    padding-inline: 0.35rem;
+    color: #173b38;
+    font-size: 1.05rem;
+    font-weight: 700;
+  }
+
+  .seed-input-panel {
+    margin-top: 1rem;
+    padding: 0.4rem 1rem 1rem;
+    background: #eff8f6;
+    border: 1px solid #cfe5e0;
+    border-radius: 12px;
+  }
+
+  input[type="file"]::file-selector-button {
+    margin-inline-end: 0.6rem;
+    padding: 0.4rem 0.55rem;
+    border: 0;
+    border-radius: 5px;
+    background: #e0efec;
+    color: #115e59;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .section-hint { margin: 0.15rem 0 0.65rem; color: #52606d; }
+  .table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    border: 1px solid #d9e2ec;
+    border-radius: 10px;
+  }
+
+  .table-scroll table { margin: 0; }
+  .table-scroll th { background: #edf4f3; }
+  .table-scroll tbody tr:last-child td { border-bottom: 0; }
+  .table-scroll tbody tr:hover { background-color: #edf7f5; }
+  .table-scroll td, .table-scroll th { overflow-wrap: anywhere; }
+  .publication-table { min-width: 52rem; }
+  .table-hint { display: none; }
+  .publication-summary {
+    margin-top: 1rem;
+    padding: 1rem;
+    background: #eff8f6;
+    border: 1px solid #cfe5e0;
+    border-radius: 12px;
+  }
+
+  @media (max-width: 58rem) {
+    .table-hint {
+      display: block;
+      margin: 0.5rem 0;
+      color: #52606d;
+      font-size: 0.85rem;
+    }
+  }
+
+  @media (max-width: 600px) {
+    main { margin-block: 0.75rem; padding-inline: 0.5rem; }
+    .workflow-steps ol { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 0.65rem; }
+    .query-section { padding-inline: 0.7rem; }
+  }
+</style>

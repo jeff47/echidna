@@ -98,6 +98,7 @@
       }
     }
   </style>
+  {% include "_workflow_styles.html" %}
 </head>
 <body>
 <main>
@@ -107,7 +108,9 @@
     data-result-url="{{ result_url }}"
     data-poll-interval-ms="{{ poll_interval_ms }}"
   >
-    <h1>Step 1: Confirm Author Identity</h1>
+    {% set workflow_step = "author" %}
+    {% include "_workflow_steps.html" %}
+    <h1>Finding author matches</h1>
     <p class="muted">
       Preparing author clusters for <strong>{{ author_name }}</strong>
       {% if target_orcid %}
@@ -121,7 +124,7 @@
       <div class="spinner" id="status-spinner" aria-hidden="true"></div>
       <div>
         <p class="status-label" id="status-label">{{ status|capitalize }}</p>
-        <p class="phase-text muted" id="phase-text">{{ phase }}</p>
+        <p class="phase-text muted" id="phase-text" aria-live="polite">{{ phase }}</p>
         <p class="elapsed-text muted" id="elapsed-text">Waiting for the first status update...</p>
       </div>
     </div>
@@ -129,8 +132,7 @@
     <p class="error" id="error-text" {% if not error_message %}hidden{% endif %}>{{ error_message or "" }}</p>
 
     <p class="muted">
-      This page refreshes automatically when the run finishes. If JavaScript is disabled,
-      open <a href="{{ result_url }}">the results page</a> once processing is complete.
+      Author matches will open automatically when ready. <a href="{{ result_url }}">Open results</a>
     </p>
   </div>
 </main>

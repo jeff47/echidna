@@ -6,11 +6,11 @@ Precision-first webapp for publication counting from PMID lists with author disa
 
 ## Features
 
-- Browser workflow with low-friction human review:
-  - Step 1: confirm author identity by author+affiliation clusters
-  - Step 2 (conditional): citation-level include/exclude (year, journal, title) only when ambiguity remains after Step 1
-  - Step 3 (optional): review only uncertain citations
-  - Final: copyable summary, citation table, Excel export, and a **Start a new PI query** link
+- Browser workflow with a progress indicator:
+  - **Set up query** with the investigator, seed or manual publication inputs, and filters.
+  - **Confirm author** by checking author and affiliation groups.
+  - **Review if needed** by verifying ambiguous publication matches or author roles.
+  - **Publication report** with a copyable summary, citation table, Excel export, and a **Start a new PI query** link.
 - Accepted `/disambiguate` submissions redirect to a live progress page and automatically advance to Step 1 when server-side clustering finishes.
 - PMID input supports both pasted text and optional `.txt` file upload (one PMID per line).
 - The start page can import a [PI seed JSON file](#pi-seed-json-format) to populate the query.
