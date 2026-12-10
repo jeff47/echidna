@@ -51,7 +51,23 @@
     .header-row h1 { margin: 0; }
     .home-link { color: inherit; text-decoration: none; }
     .home-link:hover { text-decoration: underline; }
-    .new-query-link { margin-inline-start: auto; text-decoration: underline; }
+    .new-query-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      margin-inline-start: auto;
+      padding: 0.55rem 0.85rem;
+      border: 1px solid #99d5ca;
+      border-radius: 8px;
+      background: #edf9f6;
+      color: #115e59;
+      font-size: 0.9rem;
+      font-weight: 700;
+      line-height: 1.25;
+    }
+    .new-query-link:hover { background: #d7f2eb; border-color: #5daea0; }
+    .new-query-link:focus-visible { outline: 2px solid #0f766e; outline-offset: 3px; }
+    .new-query-icon { font-size: 1.15rem; line-height: 1; }
     .help-icon {
       display: inline-flex;
       align-items: center;
@@ -140,7 +156,7 @@
     <div class="header-row">
       <h1><a class="home-link" href="/">ECHIDNA</a> Publication Report</h1>
       <a id="help-link" class="help-icon" href="#help-overlay" aria-label="Open help" title="Help">?</a>
-      <a class="new-query-link" href="/">Start a new PI query</a>
+      <a class="new-query-link" href="/"><span class="new-query-icon" aria-hidden="true">+</span> Start a new PI query</a>
     </div>
     <div class="summary-row">
       <p id="summary-line">{{ summary }}</p>
