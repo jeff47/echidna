@@ -13,6 +13,7 @@ Precision-first webapp for publication counting from PMID lists with author disa
   - Final: one-line summary + citation table
 - Accepted `/disambiguate` submissions redirect to a live progress page and automatically advance to Step 1 when server-side clustering finishes.
 - PMID input supports both pasted text and optional `.txt` file upload (one PMID per line).
+- **Import PI Seed** on the start page accepts JSON with `full_pi_name`, `affiliation`, and `orcid` strings and a nonempty `pmids` array of PMID strings. Import replaces the author name, ORCiD, and PMID list and clears any selected PMID text file. Review the populated fields before starting the run. The seed affiliation is displayed on the start page for reference.
 - Uses PubMed metadata for citation details and print dates.
 - Uses PMC XML as the primary source for author-level metadata (author list, affiliations, co-first/co-senior notes).
 - Falls back to PubMed author/order data only when PMC is unavailable or parsing fails, and marks fallback in output.

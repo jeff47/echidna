@@ -432,6 +432,13 @@
       {% if error %}<p class="error">{{ error }}</p>{% endif %}
       {% if notice %}<p>{{ notice }}</p>{% endif %}
       <form method="post" action="/disambiguate" enctype="multipart/form-data">
+        <label for="pi_seed">Import PI Seed (optional)</label>
+        <input id="pi_seed" type="file" accept=".json,application/json">
+        <p id="pi_seed_status" role="status" hidden></p>
+        <div id="pi_seed_details" hidden>
+          <label for="pi_seed_affiliation">Seed Affiliation</label>
+          <textarea id="pi_seed_affiliation" rows="5" readonly></textarea>
+        </div>
         <div class="identity-row">
           <div class="identity-field name">
             <label for="author_name" class="author-label">Author Name</label>
@@ -543,6 +550,7 @@
           </div>
           <p>Use this page to start a new run.</p>
           <ul>
+            <li>Import a PI seed JSON file to fill the author name, ORCiD, and PMID list and display the seed affiliation.</li>
             <li>Enter the author name (and optional ORCiD).</li>
             <li>Accepted name formats include: <code>Anthony Fauci</code>, <code>Fauci A</code>, <code>Fauci AS</code>,
               <code>Fauci, Anthony</code>, and <code>Fauci, A</code>.
@@ -635,6 +643,45 @@
       orcidSearchStatus.textContent = message;
       orcidSearchStatus.style.color = isError ? "#b42318" : "#52606d";
     }
+
+    const piSeedInput = document.getElementById("pi_seed");
+    const piSeedStatus = document.getElementById("pi_seed_status");
+    piSeedInput.addEventListener("change", async () => {
+      const file = piSeedInput.files[0];
+      if (!file) {
+        return;
+      }
+      try {
+        const seed = JSON.parse(await file.text());
+        if (piSeedInput.files[0] !== file) {
+          return;
+        }
+        if (!seed || typeof seed.full_pi_name !== "string" || !seed.full_pi_name.trim() ||
+            typeof seed.orcid !== "string" || typeof seed.affiliation !== "string" ||
+            !Array.isArray(seed.pmids) || seed.pmids.length === 0 ||
+            !seed.pmids.every((pmid) => typeof pmid === "string" && /^[0-9]+$/.test(pmid))) {
+          throw new Error("Invalid PI seed fields");
+        }
+        authorNameInput.value = seed.full_pi_name.trim();
+        authorOrcidInput.value = seed.orcid.trim();
+        document.getElementById("pmids").value = seed.pmids.join("\n");
+        document.getElementById("pmid_file").value = "";
+        document.getElementById("pi_seed_affiliation").value = seed.affiliation;
+        document.getElementById("pi_seed_details").hidden = !seed.affiliation.trim();
+        clearOrcidSearchResults();
+        setOrcidSearchStatus("");
+        piSeedStatus.textContent = `Imported ${seed.pmids.length} PMIDs. Review the fields before continuing.`;
+        piSeedStatus.classList.remove("error");
+      } catch {
+        if (piSeedInput.files[0] !== file) {
+          return;
+        }
+        piSeedStatus.textContent = "Choose a valid PI seed JSON file with full_pi_name, affiliation, orcid, and a nonempty pmids array of digit strings.";
+        piSeedStatus.classList.add("error");
+      }
+      piSeedStatus.hidden = false;
+      piSeedInput.value = "";
+    });
 
     function renderOrcidSearchResults(matches) {
       if (!orcidSearchResultsBody || !orcidSearchResults) {
