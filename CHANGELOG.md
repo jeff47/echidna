@@ -9,6 +9,7 @@
 - Treated QVR and ORCID author or publication matches as definitive when the available metadata supports a consistent first and senior authorship count. LitSense and manual input follow the existing review rules.
 - Omitted zero counts for included preprints and senior-author reviews from the copyable report summary and added a **Start a new PI query** link to the final report.
 - Kept superseded-preprint notices in the report table and removed them from the copyable summary.
+- Placed superseded preprints directly below their published versions in the report and linked the related rows.
 - Moved publication matches supported only by manual PMID input or LitSense to the top of the final report.
 - Clarified the query-to-report workflow with a progress indicator, grouped inputs, clearer review actions, and horizontally scrollable tables.
 - Summarized bylines with more than 25 authors in the final report, with the matched author’s role and an expandable full list.

@@ -1325,6 +1325,40 @@ def test_final_report_summarizes_long_bylines(
     assert "Contributor2 J" in response.text
 
 
+@pytest.mark.parametrize("include_published_version", [True, False])
+def test_final_report_links_superseded_preprints_to_published_versions(
+    monkeypatch: pytest.MonkeyPatch, include_published_version: bool
+) -> None:
+    from app import main as main_module
+
+    run = _run_state("Jeffrey Rice", 2021, 2026)
+    preprint = _citation("111", year=2023)
+    preprint.publication_types = ["Preprint"]
+    preprint.update_in_pmids = {"222"}
+    published = _citation("222", year=2024)
+    unrelated = _citation("333", year=2025)
+    run.citations = [preprint, published, unrelated] if include_published_version else [preprint, unrelated]
+    run.matches = [
+        AuthorMatch(citation.pmid, 1, "given", citation.authors[0], "cluster-a")
+        for citation in run.citations
+    ]
+    monkeypatch.setattr(main_module, "_load_run", lambda run_id: run)
+
+    response = TestClient(fastapi_app).post(
+        "/analyze", data={"run_id": "a" * 32, "selected_cluster_ids": "cluster-a"}
+    )
+
+    assert response.status_code == 200
+    row_order = re.findall(r'id="report-pmid-(\d+)"', response.text)
+    if include_published_version:
+        assert row_order == ["333", "222", "111"]
+        assert 'id="report-pmid-111" class="excluded nested-preprint"' in response.text
+        assert '<a href="#report-pmid-222">PMID 222</a>' in response.text
+    else:
+        assert row_order == ["111", "333"]
+        assert '<a href="https://pubmed.ncbi.nlm.nih.gov/222/">PMID 222</a>' in response.text
+
+
 def test_analyze_rejects_invalid_run_id() -> None:
     client = TestClient(fastapi_app)
     response = client.post(

@@ -2350,6 +2350,33 @@ def _render_analysis_result(
         and row.citation.pmid not in orcid_pmids
     }
     report_rows.sort(key=lambda row: row["pmid"] not in lower_confidence_pmids)
+    visible_pmids = {row["pmid"] for row in report_rows}
+    superseding_pmids = {
+        row.citation.pmid: row.preprint_superseded_by for row in analysis.rows if row.preprint_superseded_by
+    }
+    preprints_by_publication: dict[str, list[dict[str, object]]] = {}
+    standalone_rows = []
+    for report_row in report_rows:
+        targets = superseding_pmids.get(str(report_row["pmid"]), [])
+        if targets:
+            report_row["published_versions"] = [
+                {
+                    "pmid": pmid,
+                    "href": f"#report-pmid-{pmid}" if pmid in visible_pmids else f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+                }
+                for pmid in targets
+            ]
+            parent = next((pmid for pmid in targets if pmid in visible_pmids), None)
+            if parent is not None:
+                preprints_by_publication.setdefault(parent, []).append(report_row)
+                report_row["nested_preprint"] = True
+                continue
+        standalone_rows.append(report_row)
+    report_rows = [
+        item
+        for report_row in standalone_rows
+        for item in (report_row, *preprints_by_publication.get(str(report_row["pmid"]), []))
+    ]
     return templates.TemplateResponse(
         request,
         "report.html",

@@ -15,6 +15,10 @@
     .report-results { table-layout: fixed; min-width: 77rem; }
     .report-results select { max-width: 100%; }
     .report-results .source-heading { white-space: nowrap; }
+    .report-results tr:target { outline: 2px solid #0f766e; outline-offset: -2px; }
+    .nested-preprint td:first-child { border-inline-start: 3px solid #0f766e; }
+    .preprint-relation { margin-block-start: 0.25rem; font-size: 0.8rem; }
+    .preprint-relation a { text-decoration: underline; }
     .author-byline summary { color: #0f766e; margin-block: 0.25rem; }
     @media (max-width: 82rem) {
       .table-hint.report-results-hint { display: block; margin: 0.5rem 0; color: #52606d; font-size: 0.85rem; }
@@ -272,7 +276,7 @@
             </thead>
             <tbody>
               {% for row in rows %}
-                <tr class="{% if not row.include %}excluded{% endif %}">
+                <tr id="report-pmid-{{ row.pmid }}" class="{% if not row.include %}excluded{% endif %}{% if row.nested_preprint %} nested-preprint{% endif %}">
                   <td>
                     <a href="{{ row.pmid_link }}" target="_blank" rel="noopener">PMID {{ row.pmid }}</a>
                     {% if row.pmcid %}<br><a href="{{ row.pmcid_link }}" target="_blank" rel="noopener">{{ row.pmcid }}</a>{% endif %}
@@ -280,7 +284,18 @@
                     {% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}
                     {% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}
                   </td>
-                  <td>{{ row.title }}</td>
+                  <td>
+                    {{ row.title }}
+                    {% if row.published_versions %}
+                      <div class="preprint-relation">
+                        {% if row.nested_preprint %}<span aria-hidden="true">↳</span>{% endif %}
+                        Superseded by
+                        {% for publication in row.published_versions %}
+                          <a href="{{ publication.href }}">PMID {{ publication.pmid }}</a>{% if not loop.last %}, {% endif %}
+                        {% endfor %}
+                      </div>
+                    {% endif %}
+                  </td>
                   <td>{{ row.journal }}</td>
                   <td>{{ row.print_date }}</td>
                   <td>{{ row.publication_types }}</td>
