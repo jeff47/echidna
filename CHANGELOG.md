@@ -7,7 +7,7 @@
 - Added the **QVR** badge for seed PMIDs and preserved provenance in diagnostic replays. Additional pasted or uploaded PMIDs use the **user** badge.
 - Used the PubMed byline to count first, last, and sole authors without a missing co-first or co-senior warning. Sole authors count as both first and senior.
 - Treated QVR and ORCID author or publication matches as definitive when the available metadata supports a consistent first and senior authorship count. LitSense and manual input follow the existing review rules.
-- Omitted zero included preprints from the copyable report summary and added a **Start a new PI query** link to the final report.
+- Omitted zero counts for included preprints and senior-author reviews from the copyable report summary and added a **Start a new PI query** link to the final report.
 - Moved publication matches supported only by manual PMID input or LitSense to the top of the final report.
 - Clarified the query-to-report workflow with a progress indicator, grouped inputs, clearer review actions, and horizontally scrollable tables.
 - Summarized bylines with more than 25 authors in the final report, with the matched author’s role and an expandable full list.

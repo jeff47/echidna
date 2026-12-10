@@ -2174,10 +2174,14 @@ def format_summary(
     )
     if detail:
         summary += f" ({detail})"
-    summary += f". In addition: {review_senior_total} review(s) as Sr author"
-    if preprint_total:
-        summary += f"; {preprint_total} preprint(s)"
     summary += "."
+    additional_counts = []
+    if review_senior_total:
+        additional_counts.append(f"{review_senior_total} review(s) as Sr author")
+    if preprint_total:
+        additional_counts.append(f"{preprint_total} preprint(s)")
+    if additional_counts:
+        summary += f" In addition, {' and '.join(additional_counts)}."
     if superseded_preprint_total:
         summary += (
             f" Excluded as superseded by a peer-reviewed version: "
