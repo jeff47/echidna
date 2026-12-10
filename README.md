@@ -54,11 +54,13 @@ Save one JSON object per PI in a `.json` file. Include all four fields.
 | `full_pi_name` | A nonempty string with the PI's name, such as `"Doe, Jane"` or `"Jane Doe"`. |
 | `affiliation` | A string used to highlight matching institutions in Step 1. Use escaped line breaks (`\n`) for multiple lines or `""` if unknown. |
 | `orcid` | A string containing an ORCID in hyphenated form or as an ORCID URL. Use `""` if unknown. |
-| `pmids` | A nonempty array of quoted, digit-only PMID strings. The run accepts up to 500 distinct submitted PMIDs across the seed, text box, and text upload. |
+| `pmids` | An array of quoted, digit-only PMID strings. Use `[]` if none are available. The run accepts up to 500 distinct submitted PMIDs across the seed, text box, and text upload. |
 
 On the start page, choose **Import PI Seed** and select the file. The import fills the editable author name and ORCID and displays the affiliation for reference. The imported PMID count appears next to the seed control. Use **Remove QVR PMIDs** to clear the seed list or import another seed to replace it.
 
-Use the **PMID List** or **PMID File** control for additional PMIDs. The seed list is submitted separately and carries the **QVR** badge, including duplicates in the manual sources. Additional PMIDs from the text box or text upload carry the **user** badge. LitSense can add a badge independently. Set the year and publication filters, then choose **Find Author Clusters**.
+Use **Paste PMIDs** or upload a PMID text file to add publications. The seed list is submitted separately and carries the **QVR** badge, including duplicates in the manual sources. Additional PMIDs from the text box or text upload carry the **user** badge. LitSense can add a badge independently. Set the year and publication filters, then choose **Find author matches**.
+
+With no submitted PMIDs, ECHIDNA can search LitSense using the investigator’s ORCID. If the ORCID is unknown, supply at least one PMID.
 
 In Step 1, look for the **QVR** badge next to institutions that match the seed after normalization. Use the badge as a hint when confirming the author’s clusters.
 

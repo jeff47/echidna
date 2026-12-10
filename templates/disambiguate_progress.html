@@ -117,7 +117,7 @@
         | ORCiD:
         <strong><a href="https://orcid.org/{{ target_orcid }}" target="_blank" rel="noopener">{{ target_orcid }}</a></strong>
       {% endif %}
-      | {{ pmid_count }} PMID(s)
+      {% if pmid_count %} | {{ pmid_count }} submitted PMID(s){% endif %}
     </p>
 
     <div class="status-row" id="status-row">

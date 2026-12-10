@@ -484,7 +484,7 @@
 
         <fieldset class="query-section">
           <legend>Additional publications</legend>
-          <p class="section-hint">Add PMIDs here to supplement a seed or start a query from your own list.</p>
+          <p class="section-hint">Add PMIDs to supplement a seed or start from your own list. With an ORCID, you can also search without entering PMIDs.</p>
           <label for="pmids">Paste PMIDs</label>
           <textarea id="pmids" name="pmids" rows="4"
             placeholder="One PMID per line, or pasted text containing PMIDs">{{ pmids }}</textarea>
@@ -684,7 +684,7 @@
         }
         if (!seed || typeof seed.full_pi_name !== "string" || !seed.full_pi_name.trim() ||
             typeof seed.orcid !== "string" || typeof seed.affiliation !== "string" ||
-            !Array.isArray(seed.pmids) || seed.pmids.length === 0 ||
+            !Array.isArray(seed.pmids) ||
             !seed.pmids.every((pmid) => typeof pmid === "string" && /^[0-9]+$/.test(pmid))) {
           throw new Error("Invalid PI seed fields");
         }
@@ -692,18 +692,20 @@
         authorOrcidInput.value = seed.orcid.trim();
         const importedPmids = [...new Set(seed.pmids)];
         seedPmidsInput.value = importedPmids.join("\n");
-        clearSeedPmids.hidden = false;
+        clearSeedPmids.hidden = importedPmids.length === 0;
         piSeedAffiliation.value = seed.affiliation;
         piSeedDetails.hidden = !seed.affiliation.trim();
         clearOrcidSearchResults();
         setOrcidSearchStatus("");
-        piSeedStatus.textContent = `${importedPmids.length} QVR PMIDs loaded.`;
+        piSeedStatus.textContent = importedPmids.length
+          ? `${importedPmids.length} QVR PMIDs loaded.`
+          : "Investigator details loaded. This seed has no QVR PMIDs.";
         piSeedStatus.classList.remove("error");
       } catch {
         if (piSeedInput.files[0] !== file) {
           return;
         }
-        piSeedStatus.textContent = "Choose a valid PI seed JSON file with full_pi_name, affiliation, orcid, and a nonempty pmids array of digit strings.";
+        piSeedStatus.textContent = "Choose a PI seed JSON file with full_pi_name, affiliation, orcid, and a pmids array of digit strings. The array may be empty.";
         piSeedStatus.classList.add("error");
       }
       piSeedStatus.hidden = false;

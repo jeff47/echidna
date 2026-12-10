@@ -1051,6 +1051,35 @@ def test_disambiguate_include_preprints_toggle_controls_preprint_exclusion(
     assert ("preprint" in excluded_type_terms) is expect_preprint_excluded
 
 
+def test_disambiguate_accepts_orcid_with_no_submitted_pmids(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    from app import main as main_module
+
+    orcid = "0000-0002-1428-090X"
+    monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(main_module, "USAGE_DB_PATH", tmp_path / "usage.db")
+
+    def search_by_orcid(*, target_orcid: str) -> set[str]:
+        assert target_orcid == orcid
+        return {"111"}
+
+    monkeypatch.setattr(main_module.client, "fetch_litsense_pmids_by_orcid", search_by_orcid)
+    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids: [_citation(pmid) for pmid in pmids])
+    monkeypatch.setattr(main_module.orcid_client, "match_citations", lambda *args: {})
+    monkeypatch.setattr(main_module.orcid_client, "match_affiliations", lambda *args: {})
+
+    client = TestClient(fastapi_app)
+    response = client.post(
+        "/disambiguate",
+        data={"author_name": "Jeffrey Rice", "author_orcid": orcid, "start_year": "2020", "end_year": "2026"},
+        follow_redirects=False,
+    )
+    run_id = _queued_run_id(response)
+    assert _wait_for_disambiguation_job(client, run_id)["status"] == "completed"
+    run = main_module._load_run_from_disk(run_id)
+    assert run is not None
+    assert [(citation.pmid, citation.source_tags) for citation in run.citations] == [("111", {"litsense"})]
+
+
 def test_disambiguate_rejects_oversized_pmid_upload_before_upstream_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

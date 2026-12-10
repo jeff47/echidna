@@ -2704,7 +2704,8 @@ def disambiguate(
     combined_pmids_text = "\n".join(part for part in (pmids, pmid_file_text) if part.strip())
     parsed_pmids = list(dict.fromkeys(submitted_seed_pmids + parse_pmids(combined_pmids_text)))
     logger.info("Parsed %d PMID(s) from input", len(parsed_pmids))
-    if not parsed_pmids:
+    if not parsed_pmids and not target_orcid:
+        error_message = "Enter an ORCID or supply at least one PMID to find publications."
         _record_usage_safe(
             run_id="",
             author_name=author_name,
@@ -2721,7 +2722,7 @@ def disambiguate(
             seed_pmids=submitted_seed_pmids,
             seed_affiliation=seed_affiliation,
             status="rejected_no_pmids",
-            error_message="No PMIDs found in the seed, PMID List, or PMID file",
+            error_message=error_message,
         )
         return templates.TemplateResponse(
             request,
@@ -2739,7 +2740,7 @@ def disambiguate(
                 extra_excluded_types=extra_excluded_types,
                 default_excluded_type_options=default_excluded_type_options,
                 selected_default_excluded_types=selected_default_excluded_types,
-                error="No PMIDs found in the seed, PMID List, or PMID file",
+                error=error_message,
             ),
             status_code=400,
         )
