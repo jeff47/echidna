@@ -1,4 +1,5 @@
 import os
+import re
 import time
 from typing import cast
 
@@ -1160,6 +1161,43 @@ def test_save_run_to_disk_sets_restrictive_permissions(monkeypatch: pytest.Monke
 
     assert run_dir_mode == 0o700
     assert run_file_mode == 0o600
+
+
+def test_final_report_prioritizes_user_and_litsense_only_matches(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import main as main_module
+
+    run = _run_state("Jeffrey Rice", 2021, 2026)
+    run.target_orcid = "0000-0002-1428-090X"
+    for pmid, year, tags in [
+        ("101", 2025, {"qvr", "user"}),
+        ("102", 2024, {"user"}),
+        ("103", 2023, {"litsense"}),
+        ("104", 2022, {"user", "litsense"}),
+        ("105", 2026, {"litsense"}),
+        ("106", 2026, {"user"}),
+    ]:
+        citation = _citation(pmid, year=year)
+        citation.source_tags = tags
+        run.citations.append(citation)
+        run.matches.append(
+            AuthorMatch(
+                pmid=pmid,
+                position=1,
+                method="orcid" if pmid == "106" else "given",
+                author=citation.authors[0],
+                cluster_id="cluster-a",
+            )
+        )
+    run.orcid_identifier_matches = {"105": ["PMID"]}
+    monkeypatch.setattr(main_module, "_load_run", lambda run_id: run)
+
+    response = TestClient(fastapi_app).post(
+        "/analyze", data={"run_id": "a" * 32, "selected_cluster_ids": "cluster-a"}
+    )
+
+    assert response.status_code == 200
+    pmid_links = re.findall(r'href="https://pubmed\.ncbi\.nlm\.nih\.gov/(\d+)/"', response.text)
+    assert pmid_links == ["102", "103", "104", "105", "106", "101"]
 
 
 def test_analyze_rejects_invalid_run_id() -> None:

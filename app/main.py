@@ -2279,14 +2279,21 @@ def _render_analysis_result(
             if row.uncertainty_reasons and row.include
         }
     )
-    # Final report grouping:
-    # 1) excluded rows
-    # 2) included rows where PMC metadata was unavailable (PubMed fallback)
-    # 3) included rows where PMC author contribution metadata was available
+    # Preserve the existing report order within each confidence group.
     excluded_rows = [row for row in row_data if not row["include"]]
     included_pubmed_rows = [row for row in row_data if row["include"] and row["role_source"] != "pmc"]
     included_pmc_rows = [row for row in row_data if row["include"] and row["role_source"] == "pmc"]
     report_rows = excluded_rows + included_pubmed_rows + included_pmc_rows
+    orcid_pmids = {pmid for pmid, identifiers in run.orcid_identifier_matches.items() if identifiers}
+    orcid_pmids.update(match.pmid for match in run.matches if match.method == "orcid")
+    lower_confidence_pmids = {
+        row.citation.pmid
+        for row in analysis.rows
+        if row.citation.source_tags
+        and row.citation.source_tags <= {"user", "litsense"}
+        and row.citation.pmid not in orcid_pmids
+    }
+    report_rows.sort(key=lambda row: row["pmid"] not in lower_confidence_pmids)
     return templates.TemplateResponse(
         request,
         "report.html",
