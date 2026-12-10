@@ -1044,6 +1044,7 @@ def test_format_summary_counts_only_included_rows() -> None:
     result.rows[1].include = False
     summary = format_summary(result.rows, 2021, 2026)
     assert "1 total" in summary
+    assert summary.endswith("0 review(s) as Sr author.")
 
 
 def test_citation_matches_excluded_type_detects_preprint_and_editorial() -> None:
@@ -1106,7 +1107,7 @@ def test_preprint_is_separate_from_overall_total() -> None:
     assert row.counted_overall is False
     summary = format_summary(result.rows, 2021, 2026)
     assert "0 total" in summary
-    assert "1 preprint(s)" in summary
+    assert summary.endswith("0 review(s) as Sr author; 1 preprint(s).")
 
 
 def test_superseded_preprint_is_skipped_when_peer_reviewed_version_is_present() -> None:
@@ -1144,7 +1145,7 @@ def test_superseded_preprint_is_skipped_when_peer_reviewed_version_is_present() 
     assert published_row.counted_overall is True
     summary = format_summary(result.rows, 2021, 2026)
     assert "1 total" in summary
-    assert "0 preprint(s)" in summary
+    assert "0 preprint(s)" not in summary
     assert "Excluded as superseded by a peer-reviewed version: 1 preprint(s)." in summary
 
 

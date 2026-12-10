@@ -2170,9 +2170,11 @@ def format_summary(
     summary = (
         f"Peer-reviewed Publications ({window_label}): {total} total, "
         f"{len(first_senior)} 1st/Sr author ({detail}). "
-        f"In addition: {review_senior_total} review(s) as Sr author; "
-        f"{preprint_total} preprint(s)."
+        f"In addition: {review_senior_total} review(s) as Sr author"
     )
+    if preprint_total:
+        summary += f"; {preprint_total} preprint(s)"
+    summary += "."
     if superseded_preprint_total:
         summary += (
             f" Excluded as superseded by a peer-reviewed version: "
