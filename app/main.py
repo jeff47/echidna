@@ -115,6 +115,7 @@ RUN_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 YEAR_OPTION_MIN = 1950
 MAX_UPLOAD_BYTES = 64 * 1024
 MAX_PMID_COUNT = 500
+REPORT_AUTHOR_LIST_LIMIT = 25
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LANDING_IMAGE_PATH = PROJECT_ROOT / "echidna.jpg"
 FAVICON_PATH = PROJECT_ROOT / "favicon.ico"
@@ -248,6 +249,25 @@ def _to_author_list_html(citation: Citation, highlight_positions: set[int]) -> s
         else:
             parts.append(escaped)
     return ", ".join(parts)
+
+
+def _report_author_roles(citation: Citation, matched_positions: set[int]) -> list[dict[str, str]]:
+    first_positions = {1} | citation.co_first_positions
+    senior_positions = {len(citation.authors)} | citation.co_senior_positions
+    authors = []
+    for author in citation.authors:
+        if author.position not in matched_positions:
+            continue
+        roles = []
+        if author.position in first_positions:
+            roles.append("First")
+        if author.position in senior_positions:
+            roles.append("senior" if roles else "Senior")
+        authors.append({
+            "name": f"{author.last_name} {author.initials}".strip(),
+            "role": f"{' and '.join(roles) or 'Middle'} author",
+        })
+    return authors
 
 
 def _year_options() -> list[int]:
@@ -2303,6 +2323,11 @@ def _render_analysis_result(
             orcid_sync_error=run.orcid_sync_error,
         ),
     )
+    for report_row, row in zip(row_data, analysis.rows, strict=True):
+        author_count = len(row.citation.authors)
+        if author_count > REPORT_AUTHOR_LIST_LIMIT:
+            report_row["long_author_count"] = author_count
+            report_row["matched_author_roles"] = _report_author_roles(row.citation, row.matched_positions)
     accepted_uncertain_pmids = sorted(
         {
             row.citation.pmid

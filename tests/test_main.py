@@ -1256,6 +1256,46 @@ def test_final_report_prioritizes_user_and_litsense_only_matches(monkeypatch: py
     assert pmid_links == ["102", "103", "104", "105", "106", "101"]
 
 
+@pytest.mark.parametrize(
+    ("author_count", "position", "co_first", "role"),
+    [
+        (25, 8, False, ""),
+        (26, 8, False, "Middle author"),
+        (26, 1, False, "First author"),
+        (26, 26, False, "Senior author"),
+        (26, 8, True, "First author"),
+    ],
+)
+def test_final_report_summarizes_long_bylines(
+    monkeypatch: pytest.MonkeyPatch, author_count: int, position: int, co_first: bool, role: str
+) -> None:
+    from app import main as main_module
+
+    run = _run_state("Andras Perl", 2021, 2026)
+    citation = _citation("33634751")
+    citation.authors = [Author(i, f"Contributor{i}", "Jane", "J", "Example University")
+                        for i in range(1, author_count + 1)]
+    author = Author(position, "Perl", "Andras", "A", "Upstate Medical University")
+    citation.authors[position - 1] = author
+    if co_first:
+        citation.co_first_positions.add(position)
+    run.citations = [citation]
+    run.matches = [AuthorMatch(citation.pmid, position, "given", author, "cluster-a")]
+    monkeypatch.setattr(main_module, "_load_run", lambda run_id: run)
+
+    response = TestClient(fastapi_app).post(
+        "/analyze", data={"run_id": "a" * 32, "selected_cluster_ids": "cluster-a"}
+    )
+
+    assert response.status_code == 200
+    if role:
+        assert f"<strong>Perl A</strong><br>{role} among {author_count} authors" in response.text
+        assert '<details class="author-byline">' in response.text
+    else:
+        assert '<details class="author-byline">' not in response.text
+    assert "Contributor2 J" in response.text
+
+
 def test_analyze_rejects_invalid_run_id() -> None:
     client = TestClient(fastapi_app)
     response = client.post(

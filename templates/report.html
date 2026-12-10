@@ -15,6 +15,7 @@
     .report-results { table-layout: fixed; min-width: 77rem; }
     .report-results select { max-width: 100%; }
     .report-results .source-heading { white-space: nowrap; }
+    .author-byline summary { color: #0f766e; margin-block: 0.25rem; }
     @media (max-width: 82rem) {
       .table-hint.report-results-hint { display: block; margin: 0.5rem 0; color: #52606d; font-size: 0.85rem; }
     }
@@ -283,7 +284,22 @@
                   <td>{{ row.journal }}</td>
                   <td>{{ row.print_date }}</td>
                   <td>{{ row.publication_types }}</td>
-                  <td>{{ row.authors_html|safe }}</td>
+                  <td>
+                    {% if row.long_author_count %}
+                      {% set author_count = "{:,}".format(row.long_author_count) %}
+                      {% for author in row.matched_author_roles %}
+                        <div><strong>{{ author.name }}</strong><br>{{ author.role }} among {{ author_count }} authors</div>
+                      {% else %}
+                        <div>{{ author_count }} authors</div>
+                      {% endfor %}
+                      <details class="author-byline">
+                        <summary>View full author list</summary>
+                        {{ row.authors_html|safe }}
+                      </details>
+                    {% else %}
+                      {{ row.authors_html|safe }}
+                    {% endif %}
+                  </td>
                   <td>
                     <select name="correction_entries" aria-label="Count PMID {{ row.pmid }} as">
                       <option value="{{ row.pmid }}::exclude" {% if row.correction_default == 'exclude' %}selected{% endif %}>exclude</option>

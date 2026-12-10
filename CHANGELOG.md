@@ -10,3 +10,4 @@
 - Omitted zero included preprints from the copyable report summary and added a **Start a new PI query** link to the final report.
 - Moved publication matches supported only by manual PMID input or LitSense to the top of the final report.
 - Clarified the query-to-report workflow with a progress indicator, grouped inputs, clearer review actions, and horizontally scrollable tables.
+- Summarized bylines with more than 25 authors in the final report, with the matched author’s role and an expandable full list.
