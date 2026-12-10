@@ -695,6 +695,7 @@ US_UNIVERSITY_SYSTEM_RULES: tuple[UniversitySystemRule, ...] = (
             ("brockport", "Brockport"),
             ("oneonta", "Oneonta"),
             ("upstate", "Upstate Medical University"),
+            ("750 east adams street", "Upstate Medical University"),
             ("downstate", "Downstate Health Sciences University"),
             ("polytechnic", "Polytechnic Institute"),
             ("esf", "College of Environmental Science and Forestry"),

@@ -37,6 +37,8 @@ from app.logic import (
     parse_target_name,
     parse_target_orcid,
     _institution_key,
+    _extract_institution_names,
+    _infer_us_university_system_label,
     _has_distinctive_institution_overlap,
 )
 from app.auth import verify_password_against_hash
@@ -78,6 +80,7 @@ class RunState:
     orcid_sync_error: str | None
     warnings: list[str] = field(default_factory=list)
     created_at: float = field(default_factory=time.time)
+    seed_affiliation: str = ""
 
 
 @dataclass(slots=True)
@@ -90,6 +93,7 @@ class DisambiguationRequestState:
     excluded_type_terms: list[str]
     parsed_pmids: list[str]
     seed_pmids: set[str] = field(default_factory=set)
+    seed_affiliation: str = ""
 
 
 @dataclass(slots=True)
@@ -967,7 +971,14 @@ def _build_cluster_affiliation_display_rows(
     clusters: list[Cluster],
     cluster_orcid_affiliation_matches: dict[str, list[dict[str, str]]],
     target_orcid: str,
+    seed_affiliation: str = "",
 ) -> dict[str, list[dict[str, object]]]:
+    seed_text = ", ".join(line.strip() for line in seed_affiliation.splitlines() if line.strip())
+    seed_institutions = _extract_institution_names(seed_text) if seed_text else []
+    campus = _infer_us_university_system_label(seed_text) if seed_text else ""
+    if campus:
+        seed_institutions.extend(_extract_institution_names(campus))
+    seed_keys = {_institution_key(name) for name in seed_institutions}
     by_cluster: dict[str, list[dict[str, object]]] = {}
     for cluster in clusters:
         matched_entries = cluster_orcid_affiliation_matches.get(cluster.cluster_id, [])
@@ -996,6 +1007,7 @@ def _build_cluster_affiliation_display_rows(
             rows.append(
                 {
                     "name": affiliation,
+                    "seed_match": bool(key and key in seed_keys),
                     "matched": matched,
                     "match_level": best_level,
                     "badge_class": _orcid_badge_class(
@@ -1427,6 +1439,7 @@ def _load_run_from_disk(run_id: str) -> RunState | None:
 def _serialize_run(run: RunState) -> dict[str, Any]:
     return {
         "created_at": run.created_at,
+        "seed_affiliation": run.seed_affiliation,
         "author_name": run.author_name,
         "target_orcid": run.target_orcid,
         "start_year": run.start_year,
@@ -1454,6 +1467,7 @@ def _deserialize_run(payload: dict[str, Any], *, created_at_fallback: float | No
         created_at = time.time()
     return RunState(
         author_name=str(payload["author_name"]),
+        seed_affiliation=str(payload.get("seed_affiliation", "")),
         target_orcid=str(payload.get("target_orcid", "")),
         start_year=(int(start_raw) if start_raw is not None else None),
         end_year=(int(end_raw) if end_raw is not None else None),
@@ -1639,6 +1653,7 @@ def _index_context(
     error: str | None,
     notice: str | None = None,
     seed_pmids: str = "",
+    seed_affiliation: str = "",
 ) -> dict[str, object]:
     return {
         "author_name": author_name,
@@ -1647,6 +1662,7 @@ def _index_context(
         "end_year": end_year,
         "pmids": pmids,
         "seed_pmids": seed_pmids,
+        "seed_affiliation": seed_affiliation,
         "all_years": all_years,
         "include_preprints": include_preprints,
         "extra_excluded_types": extra_excluded_types,
@@ -1702,6 +1718,7 @@ def _usage_record_replay_context(record: dict[str, Any]) -> dict[str, object]:
         error=None,
         notice=notice,
         seed_pmids="\n".join(record["seed_pmids"]),
+        seed_affiliation=str(record["seed_affiliation"]),
     )
 
 
@@ -1718,6 +1735,7 @@ def _busy_disambiguation_response(
     end_year: int,
     pmids: str,
     seed_pmids: str,
+    seed_affiliation: str,
     all_years: bool,
     include_preprints: bool,
     extra_excluded_types: str,
@@ -1734,6 +1752,7 @@ def _busy_disambiguation_response(
             end_year=end_year,
             pmids=pmids,
             seed_pmids=seed_pmids,
+            seed_affiliation=seed_affiliation,
             all_years=all_years,
             include_preprints=include_preprints,
             extra_excluded_types=extra_excluded_types,
@@ -1769,6 +1788,7 @@ def _disambiguation_result_context(
     cluster_affiliation_display_rows = _build_cluster_affiliation_display_rows(
         clusters=run.clusters,
         cluster_orcid_affiliation_matches=cluster_orcid_affiliation_matches,
+        seed_affiliation=run.seed_affiliation,
         target_orcid=run.target_orcid,
     )
 
@@ -1829,6 +1849,7 @@ def _disambiguation_result_context(
         "clusters": run.clusters,
         "cluster_citation_rows": cluster_citation_rows,
         "cluster_affiliation_display_rows": cluster_affiliation_display_rows,
+        "seed_affiliation": run.seed_affiliation,
         "errors": [*run.warnings, *(errors or [])],
         "missing_affiliation_rows": missing_affiliation_rows,
         "excluded_citation_rows": excluded_citation_rows,
@@ -2150,6 +2171,7 @@ def _run_disambiguation_job(
                 orcid_affiliation_matches=orcid_affiliation_matches,
                 orcid_sync_error=orcid_sync_error,
                 warnings=errors,
+                seed_affiliation=request_state.seed_affiliation,
             ),
         )
         if perf_enabled:
@@ -2522,6 +2544,7 @@ def disambiguate(
     author_orcid: str = Form(default=""),
     pmids: str = Form(default=""),
     seed_pmids: str = Form(default=""),
+    seed_affiliation: str = Form(default=""),
     pmid_file: UploadFile | None = File(default=None),
     start_year: int = Form(...),
     end_year: int = Form(...),
@@ -2532,6 +2555,7 @@ def disambiguate(
     extra_excluded_types: str = Form(default=""),
 ) -> Response:
     submitted_seed_pmids = parse_pmids(seed_pmids)
+    seed_affiliation = seed_affiliation.strip()
     seed_pmid_set = set(submitted_seed_pmids)
     seed_pmids = "\n".join(submitted_seed_pmids)
     all_years_enabled = all_years is not None
@@ -2576,6 +2600,7 @@ def disambiguate(
             uploaded_size_bytes=0,
             parsed_pmids=[],
             seed_pmids=submitted_seed_pmids,
+            seed_affiliation=seed_affiliation,
             status="rejected_invalid_author",
             error_message=str(exc),
         )
@@ -2589,6 +2614,7 @@ def disambiguate(
                 end_year=end_year,
                 pmids=pmids,
                 seed_pmids=seed_pmids,
+                seed_affiliation=seed_affiliation,
                 all_years=all_years_enabled,
                 include_preprints=include_preprints_enabled,
                 extra_excluded_types=extra_excluded_types,
@@ -2616,6 +2642,7 @@ def disambiguate(
             uploaded_size_bytes=MAX_UPLOAD_BYTES + 1,
             parsed_pmids=[],
             seed_pmids=submitted_seed_pmids,
+            seed_affiliation=seed_affiliation,
             status="rejected_upload_too_large",
             error_message=str(exc),
         )
@@ -2629,6 +2656,7 @@ def disambiguate(
                 end_year=end_year,
                 pmids=pmids,
                 seed_pmids=seed_pmids,
+                seed_affiliation=seed_affiliation,
                 all_years=all_years_enabled,
                 include_preprints=include_preprints_enabled,
                 extra_excluded_types=extra_excluded_types,
@@ -2657,6 +2685,7 @@ def disambiguate(
             uploaded_size_bytes=uploaded_size_bytes,
             parsed_pmids=[],
             seed_pmids=submitted_seed_pmids,
+            seed_affiliation=seed_affiliation,
             status="rejected_no_pmids",
             error_message="No PMIDs found in the seed, PMID List, or PMID file",
         )
@@ -2670,6 +2699,7 @@ def disambiguate(
                 end_year=end_year,
                 pmids=pmids,
                 seed_pmids=seed_pmids,
+                seed_affiliation=seed_affiliation,
                 all_years=all_years_enabled,
                 include_preprints=include_preprints_enabled,
                 extra_excluded_types=extra_excluded_types,
@@ -2699,6 +2729,7 @@ def disambiguate(
             uploaded_size_bytes=uploaded_size_bytes,
             parsed_pmids=parsed_pmids,
             seed_pmids=submitted_seed_pmids,
+            seed_affiliation=seed_affiliation,
             status="rejected_pmid_limit",
             error_message=limit_error,
         )
@@ -2712,6 +2743,7 @@ def disambiguate(
                 end_year=end_year,
                 pmids=pmids,
                 seed_pmids=seed_pmids,
+                seed_affiliation=seed_affiliation,
                 all_years=all_years_enabled,
                 include_preprints=include_preprints_enabled,
                 extra_excluded_types=extra_excluded_types,
@@ -2737,6 +2769,7 @@ def disambiguate(
             uploaded_size_bytes=uploaded_size_bytes,
             parsed_pmids=parsed_pmids,
             seed_pmids=submitted_seed_pmids,
+            seed_affiliation=seed_affiliation,
             status="rejected_year_window",
             error_message="Start Year must be less than or equal to End Year",
         )
@@ -2750,6 +2783,7 @@ def disambiguate(
                 end_year=end_year,
                 pmids=pmids,
                 seed_pmids=seed_pmids,
+                seed_affiliation=seed_affiliation,
                 all_years=all_years_enabled,
                 include_preprints=include_preprints_enabled,
                 extra_excluded_types=extra_excluded_types,
@@ -2775,6 +2809,7 @@ def disambiguate(
             uploaded_size_bytes=uploaded_size_bytes,
             parsed_pmids=parsed_pmids,
             seed_pmids=submitted_seed_pmids,
+            seed_affiliation=seed_affiliation,
             status="rejected_busy",
             error_message="Server busy, retry shortly.",
         )
@@ -2786,6 +2821,7 @@ def disambiguate(
             end_year=end_year,
             pmids=pmids,
             seed_pmids=seed_pmids,
+            seed_affiliation=seed_affiliation,
             all_years=all_years_enabled,
             include_preprints=include_preprints_enabled,
             extra_excluded_types=extra_excluded_types,
@@ -2809,6 +2845,7 @@ def disambiguate(
         parsed_pmids=parsed_pmids,
         status="accepted",
         seed_pmids=submitted_seed_pmids,
+        seed_affiliation=seed_affiliation,
     )
     request_state = DisambiguationRequestState(
         author_name=author_name,
@@ -2819,6 +2856,7 @@ def disambiguate(
         excluded_type_terms=excluded_type_terms,
         parsed_pmids=parsed_pmids,
         seed_pmids=seed_pmid_set,
+        seed_affiliation=seed_affiliation,
     )
     _save_disambiguation_job(
         run_id,

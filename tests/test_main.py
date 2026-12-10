@@ -290,6 +290,23 @@ def test_cluster_affiliation_display_rows_ignores_generic_contains_overlap() -> 
     assert rows[0]["match_level"] == ""
 
 
+def test_seed_affiliation_matches_the_upstate_campus_from_the_suny_address() -> None:
+    cluster = Cluster(
+        cluster_id="cluster-a",
+        label="Perl, Andras",
+        mention_count=2,
+        years=[2024],
+        affiliations=["Upstate Medical University", "Downstate Health Sciences University"],
+    )
+    rows = _build_cluster_affiliation_display_rows(
+        clusters=[cluster],
+        cluster_orcid_affiliation_matches={},
+        target_orcid="",
+        seed_affiliation="Department of Medicine\nState University of New York\n750 East Adams Street\nSyracuse, NY 13210",
+    )
+    assert [row["seed_match"] for row in rows["cluster-a"]] == [True, False]
+
+
 def test_orcid_row_fields_hides_citation_badge_for_affiliation_only_match() -> None:
     fields = _orcid_row_fields(
         pmid="200",
@@ -753,6 +770,7 @@ def test_admin_usage_rerun_prefills_index_form(
         uploaded_size_bytes=8,
         parsed_pmids=["111", "222"],
         seed_pmids=["111"],
+        seed_affiliation="University of Kansas Medical Center\nKansas City, KS",
         status="completed",
     )
 
@@ -766,6 +784,7 @@ def test_admin_usage_rerun_prefills_index_form(
     assert 'value="0000-0002-1428-090X"' in response.text
     assert '>222</textarea>' in response.text
     assert 'name="seed_pmids" type="hidden" value="111"' in response.text
+    assert "University of Kansas Medical Center\nKansas City, KS</textarea>" in response.text
     assert 'name="default_excluded_types" value="editorial" checked' in response.text
     assert 'name="extra_excluded_types"' in response.text
     assert "custom type" in response.text
@@ -911,7 +930,14 @@ def test_disambiguate_tags_seed_and_manual_pmids_separately(
 
     monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
     monkeypatch.setattr(main_module, "USAGE_DB_PATH", tmp_path / "usage.db")
-    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids: [_citation(pmid) for pmid in pmids])
+    def fetch_citations(pmids: list[str]) -> list[Citation]:
+        citations = [_citation(pmid) for pmid in pmids]
+        for citation in citations:
+            if citation.pmid == "111":
+                citation.authors[0].affiliation = "University of Kansas Medical Center"
+        return citations
+
+    monkeypatch.setattr(main_module.client, "fetch_citations", fetch_citations)
     monkeypatch.setattr(main_module.client, "fetch_litsense_pmids_by_query", lambda **kwargs: {"111", "444"})
 
     client = TestClient(fastapi_app)
@@ -924,6 +950,7 @@ def test_disambiguate_tags_seed_and_manual_pmids_separately(
             "all_years": "on",
             "pmids": "222" if include_manual else "",
             "seed_pmids": "111",
+            "seed_affiliation": "School of Medicine\nUniversity of Kansas Medical Center\nKansas City, KS",
         },
         files={"pmid_file": ("pmids.txt", "111\n333", "text/plain")} if include_manual else None,
         follow_redirects=False,
@@ -939,6 +966,7 @@ def test_disambiguate_tags_seed_and_manual_pmids_separately(
     assert {citation.pmid: citation.source_tags for citation in run.citations} == expected_tags
     result = client.get(f"/runs/{run_id}")
     assert ">QVR</span>" in result.text
+    assert ">Seed affiliation match</span>" in result.text
 
 
 @pytest.mark.parametrize(

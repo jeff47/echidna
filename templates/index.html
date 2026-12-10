@@ -437,9 +437,9 @@
         <input id="seed_pmids" name="seed_pmids" type="hidden" value="{{ seed_pmids }}">
         <p id="pi_seed_status" role="status" {% if not seed_pmids %}hidden{% endif %}>{% if seed_pmids %}{{ seed_pmids.split() | length }} QVR PMIDs loaded.{% endif %}</p>
         <button type="button" id="clear_seed_pmids" class="secondary-button" {% if not seed_pmids %}hidden{% endif %}>Remove QVR PMIDs</button>
-        <div id="pi_seed_details" hidden>
+        <div id="pi_seed_details" {% if not seed_affiliation %}hidden{% endif %}>
           <label for="pi_seed_affiliation">Seed Affiliation</label>
-          <textarea id="pi_seed_affiliation" rows="5" readonly></textarea>
+          <textarea id="pi_seed_affiliation" name="seed_affiliation" rows="5" readonly>{{ seed_affiliation }}</textarea>
         </div>
         <div class="identity-row">
           <div class="identity-field name">
@@ -651,9 +651,11 @@
     const seedPmidsInput = document.getElementById("seed_pmids");
     const clearSeedPmids = document.getElementById("clear_seed_pmids");
     const piSeedDetails = document.getElementById("pi_seed_details");
+    const piSeedAffiliation = document.getElementById("pi_seed_affiliation");
     clearSeedPmids.addEventListener("click", () => {
       piSeedInput.value = "";
       seedPmidsInput.value = "";
+      piSeedAffiliation.value = "";
       piSeedDetails.hidden = true;
       clearSeedPmids.hidden = true;
       piSeedStatus.textContent = "QVR PMIDs removed.";
@@ -680,7 +682,7 @@
         const importedPmids = [...new Set(seed.pmids)];
         seedPmidsInput.value = importedPmids.join("\n");
         clearSeedPmids.hidden = false;
-        document.getElementById("pi_seed_affiliation").value = seed.affiliation;
+        piSeedAffiliation.value = seed.affiliation;
         piSeedDetails.hidden = !seed.affiliation.trim();
         clearOrcidSearchResults();
         setOrcidSearchStatus("");

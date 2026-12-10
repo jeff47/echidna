@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added [PI seed JSON import](README.md#pi-seed-json-format) to prefill the author name and ORCID, display the affiliation for reference, and load curated PMIDs separately from manual input.
+- Highlighted Step 1 institutions that match the normalized seed affiliation.
 - Added the **QVR** badge for seed PMIDs and preserved provenance in diagnostic replays. Additional pasted or uploaded PMIDs use the **user** badge.
 - Used the PubMed byline to count first, last, and sole authors without a missing co-first or co-senior warning. Sole authors count as both first and senior.
 - Treated QVR and ORCID author or publication matches as definitive when the available metadata supports a consistent first and senior authorship count. LitSense and manual input follow the existing review rules.

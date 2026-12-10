@@ -34,6 +34,7 @@ def _connect(db_path: Path) -> sqlite3.Connection:
             uploaded_size_bytes INTEGER NOT NULL,
             parsed_pmids_json TEXT NOT NULL,
             seed_pmids_json TEXT NOT NULL DEFAULT '[]',
+            seed_affiliation TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL,
             error_message TEXT NOT NULL,
             citation_count INTEGER NOT NULL DEFAULT 0,
@@ -47,13 +48,17 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_usage_runs_author_name ON usage_runs(author_name)"
     )
+    migrations = {
+        "seed_pmids_json": "ALTER TABLE usage_runs ADD COLUMN seed_pmids_json TEXT NOT NULL DEFAULT '[]'",
+        "seed_affiliation": "ALTER TABLE usage_runs ADD COLUMN seed_affiliation TEXT NOT NULL DEFAULT ''",
+    }
     columns = {row["name"] for row in connection.execute("PRAGMA table_info(usage_runs)")}
-    if "seed_pmids_json" not in columns:
+    if migrations.keys() - columns:
         with connection:
             connection.execute("BEGIN IMMEDIATE")
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(usage_runs)")}
-            if "seed_pmids_json" not in columns:
-                connection.execute("ALTER TABLE usage_runs ADD COLUMN seed_pmids_json TEXT NOT NULL DEFAULT '[]'")
+            for column in migrations.keys() - columns:
+                connection.execute(migrations[column])
     if db_path.exists():
         os.chmod(db_path, 0o600)
     return connection
@@ -76,6 +81,7 @@ def record_usage_run(
     parsed_pmids: list[str],
     status: str,
     seed_pmids: list[str] | None = None,
+    seed_affiliation: str = "",
     error_message: str = "",
     citation_count: int = 0,
     error_count: int = 0,
@@ -100,11 +106,12 @@ def record_usage_run(
                 uploaded_size_bytes,
                 parsed_pmids_json,
                 seed_pmids_json,
+                seed_affiliation,
                 status,
                 error_message,
                 citation_count,
                 error_count
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 now,
@@ -122,6 +129,7 @@ def record_usage_run(
                 uploaded_size_bytes,
                 json.dumps(parsed_pmids, separators=(",", ":")),
                 json.dumps(seed_pmids or [], separators=(",", ":")),
+                seed_affiliation,
                 status,
                 error_message,
                 citation_count,
@@ -266,6 +274,7 @@ def fetch_usage_run_by_id(db_path: Path, record_id: int) -> dict[str, Any] | Non
                 uploaded_size_bytes,
                 parsed_pmids_json,
                 seed_pmids_json,
+                seed_affiliation,
                 status,
                 error_message,
                 citation_count,
@@ -299,6 +308,7 @@ def fetch_usage_run_by_id(db_path: Path, record_id: int) -> dict[str, Any] | Non
         "uploaded_size_bytes": int(row["uploaded_size_bytes"]),
         "parsed_pmids": json.loads(str(row["parsed_pmids_json"])),
         "seed_pmids": json.loads(str(row["seed_pmids_json"])),
+        "seed_affiliation": str(row["seed_affiliation"]),
         "status": str(row["status"]),
         "error_message": str(row["error_message"]),
         "citation_count": int(row["citation_count"]),

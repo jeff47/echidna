@@ -52,13 +52,15 @@ Save one JSON object per PI in a `.json` file. Include all four fields.
 | Field | Expected value |
 | --- | --- |
 | `full_pi_name` | A nonempty string with the PI's name, such as `"Doe, Jane"` or `"Jane Doe"`. |
-| `affiliation` | A string displayed for reference on the start page. Use escaped line breaks (`\n`) for multiple lines or `""` if unknown. |
+| `affiliation` | A string used to highlight matching institutions in Step 1. Use escaped line breaks (`\n`) for multiple lines or `""` if unknown. |
 | `orcid` | A string containing an ORCID in hyphenated form or as an ORCID URL. Use `""` if unknown. |
 | `pmids` | A nonempty array of quoted, digit-only PMID strings. The run accepts up to 500 distinct submitted PMIDs across the seed, text box, and text upload. |
 
 On the start page, choose **Import PI Seed** and select the file. The import fills the editable author name and ORCID and displays the affiliation for reference. The imported PMID count appears next to the seed control. Use **Remove QVR PMIDs** to clear the seed list or import another seed to replace it.
 
 Use the **PMID List** or **PMID File** control for additional PMIDs. The seed list is submitted separately and carries the **QVR** badge, including duplicates in the manual sources. Additional PMIDs from the text box or text upload carry the **user** badge. LitSense can add a badge independently. Set the year and publication filters, then choose **Find Author Clusters**.
+
+In Step 1, look for **Seed affiliation match** next to institutions that match the seed after normalization. Use the badge as a hint when confirming the author’s clusters.
 
 ## Build metadata in footer
 
@@ -100,7 +102,7 @@ docker compose up -d
 
 - `GET /admin/usage` returns recent audited runs as JSON.
 - Each usage item includes a `rerun_url`. Open `GET /admin/usage/{id}/rerun` to load the saved request back into the normal start form and rerun it through the standard `/disambiguate` flow.
-- Diagnostic replays restore QVR provenance when it was saved with the request.
+- Diagnostic replays restore QVR provenance and the seed affiliation when they were saved with the request.
 - The endpoint is protected with HTTP Basic auth using `ECHIDNA_ADMIN_USER` and `ECHIDNA_ADMIN_PASSWORD_HASH`.
 - Audit records include the submitted author name, PMID text or uploaded file contents, parsed PMID list, and run outcome.
 - The app does not currently link usage-audit records to client IP addresses or user accounts.

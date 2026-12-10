@@ -25,6 +25,7 @@
     .orcid-badge-id { color: #a6ce39; }
     .source-badge { display: inline-flex; align-items: center; justify-content: center; min-height: 1.1rem; padding: 0.05rem 0.5rem; margin-left: 0.3rem; border-radius: 999px; font-size: 0.68rem; font-weight: 700; line-height: 1; }
     .source-qvr { background: #dbeafe; color: #1e40af; }
+    .seed-affiliation { white-space: pre-line; }
     .source-user { background: #a7f3d0; color: #065f46; }
     .source-litsense { background: #bfdbfe; color: #1e3a8a; }
     .source-stack { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; }
@@ -130,6 +131,12 @@
   <div class="card">
     <div class="header-row"><h1>Step 1: Confirm Author Identity</h1><a id="help-link" class="help-icon" href="#help-overlay" aria-label="Open help" title="Help">?</a></div>
     <p>Author: <strong>{{ author_name }}</strong>{% if target_orcid %} | ORCiD: <strong><a href="https://orcid.org/{{ target_orcid }}" target="_blank" rel="noopener">{{ target_orcid }}</a></strong>{% endif %} | Window: {{ year_window_label }}</p>
+    {% if seed_affiliation %}
+      <details class="muted">
+        <summary>PI seed affiliation</summary>
+        <p class="seed-affiliation">{{ seed_affiliation }}</p>
+      </details>
+    {% endif %}
     {% if excluded_out_of_window and excluded_out_of_window > 0 %}
       <p class="muted">{{ excluded_out_of_window }} citation(s) were excluded before disambiguation because they are outside the year window ({{ year_window_label }}).</p>
     {% endif %}
@@ -165,7 +172,7 @@
             <div class="muted">Affiliations:
               {% if affiliation_rows %}
                 {% for affiliation in affiliation_rows %}
-                  {{ affiliation.name }}{% if affiliation.matched %}<a class="{{ affiliation.badge_class }}" href="{{ affiliation.orcid_record_url }}" target="_blank" rel="noopener" title="{{ affiliation.badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}{% if not loop.last %} | {% endif %}
+                  {{ affiliation.name }}{% if affiliation.seed_match %}<span class="source-badge source-qvr">Seed affiliation match</span>{% endif %}{% if affiliation.matched %}<a class="{{ affiliation.badge_class }}" href="{{ affiliation.orcid_record_url }}" target="_blank" rel="noopener" title="{{ affiliation.badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}{% if not loop.last %} | {% endif %}
                 {% endfor %}
               {% else %}
                 {{ cluster.affiliations|join(' | ') }}
