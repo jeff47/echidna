@@ -773,6 +773,13 @@ def test_admin_usage_returns_recorded_disambiguate_runs(
     assert item["rerun_url"] == f"/admin/usage/{item['id']}/rerun"
 
 
+def test_start_page_includes_preprints_by_default() -> None:
+    response = TestClient(fastapi_app).get("/")
+
+    assert response.status_code == 200
+    assert 'name="include_preprints" value="1" checked' in response.text
+
+
 @pytest.mark.parametrize("stored_pmids_text", ["111\n222", "222"])
 def test_admin_usage_rerun_prefills_index_form(
     monkeypatch: pytest.MonkeyPatch, tmp_path, stored_pmids_text: str
@@ -817,6 +824,7 @@ def test_admin_usage_rerun_prefills_index_form(
         "University of Kansas Medical Center\nKansas City, KS</textarea>"
     ) in response.text
     assert 'name="default_excluded_types" value="editorial" checked' in response.text
+    assert 'name="include_preprints" value="1" checked' not in response.text
     assert 'name="extra_excluded_types"' in response.text
     assert "custom type" in response.text
 

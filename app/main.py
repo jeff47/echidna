@@ -2399,7 +2399,7 @@ def index(request: Request) -> HTMLResponse:
             "end_year": year,
             "pmids": "",
             "all_years": False,
-            "include_preprints": False,
+            "include_preprints": True,
             "extra_excluded_types": "",
             "default_excluded_type_options": default_excluded_type_options,
             "selected_default_excluded_types": list(default_excluded_type_options),
