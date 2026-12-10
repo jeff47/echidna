@@ -2166,7 +2166,6 @@ def format_summary(
     first_senior = [r for r in overall_included if r.counted_first or r.counted_senior]
     review_senior_total = sum(1 for r in included if r.counted_review_senior)
     preprint_total = sum(1 for r in included if r.is_preprint)
-    superseded_preprint_total = sum(1 for r in rows if r.preprint_superseded_by)
     detail = _first_senior_detail(first_senior)
     summary = (
         f"Peer-reviewed Publications ({window_label}): {total} total, "
@@ -2182,11 +2181,6 @@ def format_summary(
         additional_counts.append(f"{preprint_total} preprint(s)")
     if additional_counts:
         summary += f" In addition, {' and '.join(additional_counts)}."
-    if superseded_preprint_total:
-        summary += (
-            f" Excluded as superseded by a peer-reviewed version: "
-            f"{superseded_preprint_total} preprint(s)."
-        )
     return summary
 
 

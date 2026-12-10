@@ -21,7 +21,7 @@ Precision-first webapp for publication counting from PMID lists with author disa
 - QVR citations and ORCiD author or work matches skip citation review when the matched byline positions agree on first and senior authorship and the available metadata supports those roles.
 - Publication-type filtering controls with default exclusions (preprints, editorials, comments, letters, news, etc.), each selectable on Step 0.
 - Review articles are tracked separately: senior-author reviews are counted separately and excluded from the overall publication total.
-- The copyable summary lists included preprints only when the count is positive. It reports preprints excluded as superseded separately.
+- The copyable summary lists included preprints only when the count is positive. The report table identifies preprints excluded as superseded.
 
 See [project history](CHANGELOG.md) for recent changes.
 
