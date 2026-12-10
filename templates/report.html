@@ -6,21 +6,21 @@
   <title>ECHIDNA Report</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <style>
-    body { font-family: "Source Sans 3", "Segoe UI", sans-serif; margin: 0; background: #f4f5f7; color: #1f2933; }
-    main { max-width: 1300px; margin: 2rem auto; padding: 0 1rem; }
-    .card { background: white; border: 1px solid #d9e2ec; border-radius: 12px; padding: 1.25rem; }
+    body { font-family: "Source Sans 3", "Segoe UI", sans-serif; margin: 0; color: #1f2933; }
+    main { margin: 1rem auto; padding-inline: 0.5rem; }
+    .card.report-card { padding: clamp(0.65rem, 1vw, 1rem); background: white; border: 1px solid #d5e3e0; }
     table { width: 100%; border-collapse: collapse; }
-    th, td { border-bottom: 1px solid #d9e2ec; text-align: left; vertical-align: top; padding: 0.5rem; font-size: 0.92rem; }
+    th, td { border-bottom: 1px solid #d9e2ec; text-align: left; vertical-align: top; padding: 0.35rem 0.45rem; font-size: 0.84rem; }
     th { background: #f0f4f8; }
-    .report-results { table-layout: fixed; min-width: 77rem; }
-    .report-results select { max-width: 100%; }
+    .report-results { table-layout: fixed; min-width: 86rem; }
+    .report-results select { max-width: 100%; font-size: inherit; }
     .report-results .source-heading { white-space: nowrap; }
     .report-results tr:target { outline: 2px solid #0f766e; outline-offset: -2px; }
     .nested-preprint td:first-child { border-inline-start: 3px solid #0f766e; }
     .preprint-relation { margin-block-start: 0.25rem; font-size: 0.8rem; }
     .preprint-relation a { text-decoration: underline; }
     .author-byline summary { color: #0f766e; margin-block: 0.25rem; }
-    @media (max-width: 82rem) {
+    @media (max-width: 89rem) {
       .table-hint.report-results-hint { display: block; margin: 0.5rem 0; color: #52606d; font-size: 0.85rem; }
     }
     a { color: #0f766e; text-decoration: none; }
@@ -166,7 +166,7 @@
 </head>
 <body>
 <main>
-  <div class="card">
+  <div class="card report-card">
     {% set workflow_step = "report" %}
     {% include "_workflow_steps.html" %}
     <div class="header-row">
@@ -258,7 +258,7 @@
             <col style="width: 8.5rem"> <!-- Counted as -->
             <col style="width: 4.5rem"> <!-- Source -->
             <col style="width: 5rem">   <!-- Status -->
-            <col> <!-- Notes fills the remaining space -->
+            <col style="width: 13rem">  <!-- Notes -->
           </colgroup>
             <thead>
               <tr>
