@@ -966,7 +966,7 @@ def test_disambiguate_tags_seed_and_manual_pmids_separately(
     assert {citation.pmid: citation.source_tags for citation in run.citations} == expected_tags
     result = client.get(f"/runs/{run_id}")
     assert ">QVR</span>" in result.text
-    assert ">Seed affiliation match</span>" in result.text
+    assert 'title="Matches the affiliation in the PI seed">QVR</span>' in result.text
 
 
 @pytest.mark.parametrize(

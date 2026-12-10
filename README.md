@@ -60,7 +60,7 @@ On the start page, choose **Import PI Seed** and select the file. The import fil
 
 Use the **PMID List** or **PMID File** control for additional PMIDs. The seed list is submitted separately and carries the **QVR** badge, including duplicates in the manual sources. Additional PMIDs from the text box or text upload carry the **user** badge. LitSense can add a badge independently. Set the year and publication filters, then choose **Find Author Clusters**.
 
-In Step 1, look for **Seed affiliation match** next to institutions that match the seed after normalization. Use the badge as a hint when confirming the author’s clusters.
+In Step 1, look for the **QVR** badge next to institutions that match the seed after normalization. Use the badge as a hint when confirming the author’s clusters.
 
 ## Build metadata in footer
 
