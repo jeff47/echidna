@@ -6,7 +6,9 @@ import os
 import re
 import threading
 import time
-from collections.abc import Mapping
+import unicodedata
+from collections import defaultdict
+from dataclasses import replace
 from typing import Any, Iterable
 from urllib.parse import quote
 from xml.etree import ElementTree as ET
@@ -83,7 +85,6 @@ AFFILIATION_FOOTNOTE_TARGET_WORDS = (
 )
 SUPERSCRIPT_TRANSLATION = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉", "01234567890123456789")
 DOI_URL_PREFIX = re.compile(r"^https?://(?:dx\.)?doi\.org/", flags=re.IGNORECASE)
-PERSON_TOKEN = re.compile(r"[^a-z0-9]+")
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +155,6 @@ class NcbiClient:
                 continue
             pmc_fetch_attempts += 1
             try:
-                pubmed_authors = list(citation.authors)
                 pmc_xml = pmc_xml_by_pmcid.get(citation.pmcid)
                 if not pmc_xml:
                     raise RuntimeError(f"PMC XML unavailable for {citation.pmcid}")
@@ -166,48 +166,15 @@ class NcbiClient:
                 co_first, co_senior, pmc_authors, pmc_count = self._extract_pmc_enrichment(pmc_xml)
                 if perf_enabled:
                     pmc_parse_seconds += time.perf_counter() - stage_started_at
-                if pmc_count and pmc_count != len(citation.authors):
-                    citation.notes.append(
-                        f"PMC author count mismatch (PMC {pmc_count} vs PubMed {len(citation.authors)})"
-                    )
-                    logger.debug(
-                        "PMID %s author count mismatch (PMC=%d, PubMed=%d)",
-                        citation.pmid,
-                        pmc_count,
-                        len(citation.authors),
-                    )
-                citation.co_first_positions = co_first
-                citation.co_senior_positions = co_senior
-                used_pmc_authors = self._replace_authors_from_pmc(
-                    citation,
-                    pmc_authors,
-                    pubmed_authors=pubmed_authors,
-                )
-                if used_pmc_authors:
-                    citation.notes.append("Author metadata sourced from PMC")
-                    filled = self._fill_missing_affiliations_from_pubmed(citation, pubmed_authors)
-                    if filled:
-                        citation.notes.append(f"Filled {filled} affiliation(s) from PubMed fallback")
-                else:
-                    pmc_affiliations = {
-                        author.position: _author_affiliation_blocks(author)
-                        for author in pmc_authors
-                        if _author_affiliation_blocks(author)
-                    }
-                    filled = self._fill_missing_affiliations(citation, pmc_affiliations)
-                    if filled:
-                        citation.notes.append(f"Filled {filled} affiliation(s) from PMC")
-                    citation.notes.append("PMC author metadata incomplete; kept PubMed author list")
-                citation.source_for_roles = "pmc"
+                _reconcile_bylines(citation, pmc_authors, co_first, co_senior)
                 pmc_fetch_successes += 1
                 logger.debug(
-                    "PMID %s enriched from PMC: co_first=%s, co_senior=%s, pmc_authors=%d, used_pmc_authors=%s, filled_affiliations=%d",
+                    "PMID %s parsed from PMC: co_first=%s, co_senior=%s, pmc_authors=%d, role_source=%s",
                     citation.pmid,
-                    sorted(co_first),
-                    sorted(co_senior),
-                    len(pmc_authors),
-                    used_pmc_authors,
-                    filled,
+                    sorted(citation.co_first_positions),
+                    sorted(citation.co_senior_positions),
+                    pmc_count,
+                    citation.source_for_roles,
                 )
             except Exception as exc:  # noqa: BLE001
                 citation.source_for_roles = "pubmed"
@@ -494,6 +461,15 @@ class NcbiClient:
         authors: list[Author] = []
 
         for idx, contrib in enumerate(contribs, start=1):
+            last_name = _find_text(contrib, ".//name/surname") or _find_text(contrib, ".//surname")
+            fore_name = _find_text(contrib, ".//name/given-names") or _find_text(contrib, ".//given-names")
+            if not last_name:
+                if contrib.find(".//collab") is not None:
+                    continue
+                last_name = _find_text(contrib, ".//string-name")
+            if not last_name:
+                continue
+
             ref_ids: set[str] = set()
             for xref in contrib.findall(".//xref"):
                 ref_type = (xref.attrib.get("ref-type") or "").strip().lower()
@@ -503,11 +479,6 @@ class NcbiClient:
             for rid in ref_ids:
                 note_positions.setdefault(rid, set()).add(idx)
 
-            last_name = _find_text(contrib, ".//name/surname") or _find_text(contrib, ".//surname")
-            fore_name = _find_text(contrib, ".//name/given-names") or _find_text(contrib, ".//given-names")
-            if not last_name:
-                # Fall back to collaborative/string names when person name markup is absent.
-                last_name = _find_text(contrib, ".//collab") or _find_text(contrib, ".//string-name")
             affiliation_blocks = _extract_contrib_affiliation_blocks(
                 contrib,
                 aff_by_id=aff_by_id,
@@ -527,6 +498,7 @@ class NcbiClient:
             )
 
         author_count = len(contribs)
+        personal_order = {author.position: index for index, author in enumerate(authors, start=1)}
         co_first_positions: set[int] = set()
         co_senior_positions: set[int] = set()
         for note_id in explicit_senior_ids:
@@ -536,8 +508,9 @@ class NcbiClient:
             positions = sorted(note_positions.get(note_id, set()))
             if not positions:
                 continue
-            is_prefix = _is_prefix_positions(positions)
-            is_suffix = _is_suffix_positions(positions, author_count)
+            group_order = [personal_order[position] for position in positions]
+            is_prefix = _is_prefix_positions(group_order)
+            is_suffix = _is_suffix_positions(group_order, len(authors))
             # Precision-first: if note marks all authors (both prefix and suffix),
             # skip inference rather than forcing first/senior.
             if is_prefix and is_suffix:
@@ -548,70 +521,7 @@ class NcbiClient:
             if is_suffix:
                 co_senior_positions.update(positions)
 
-        return co_first_positions, co_senior_positions, authors, len(contribs)
-
-    def _fill_missing_affiliations(
-        self,
-        citation: Citation,
-        pmc_affiliations: Mapping[int, list[str] | str],
-    ) -> int:
-        filled = 0
-        for author in citation.authors:
-            if _author_has_affiliation(author):
-                continue
-            raw_pmc_aff = pmc_affiliations.get(author.position)
-            pmc_aff_blocks = (
-                _normalize_affiliation_blocks(raw_pmc_aff)
-                if isinstance(raw_pmc_aff, list)
-                else _normalize_affiliation_blocks([raw_pmc_aff or ""])
-            )
-            if not pmc_aff_blocks:
-                continue
-            _set_author_affiliations(author, pmc_aff_blocks)
-            filled += 1
-        return filled
-
-    def _replace_authors_from_pmc(
-        self,
-        citation: Citation,
-        pmc_authors: list[Author],
-        *,
-        pubmed_authors: list[Author] | None = None,
-    ) -> bool:
-        if not pmc_authors:
-            return False
-        non_empty_names = sum(1 for author in pmc_authors if author.last_name.strip())
-        if non_empty_names == 0:
-            return False
-        if pubmed_authors:
-            pubmed_by_position = {author.position: author for author in pubmed_authors}
-            reconciled_authors: list[Author] = []
-            for pmc_author in pmc_authors:
-                pubmed_author = pubmed_by_position.get(pmc_author.position)
-                if pubmed_author is None:
-                    reconciled_authors.append(pmc_author)
-                    continue
-                reconciled_authors.append(_reconcile_pmc_author_name(pmc_author, pubmed_author))
-            pmc_authors = reconciled_authors
-        citation.authors = pmc_authors
-        return True
-
-    def _fill_missing_affiliations_from_pubmed(self, citation: Citation, pubmed_authors: list[Author]) -> int:
-        by_position: dict[int, Author] = {
-            author.position: author for author in pubmed_authors if _author_has_affiliation(author)
-        }
-        filled = 0
-        for author in citation.authors:
-            if _author_has_affiliation(author):
-                continue
-            source = by_position.get(author.position)
-            if source is None:
-                continue
-            if not _authors_likely_same_person(author, source):
-                continue
-            _set_author_affiliations(author, _author_affiliation_blocks(source))
-            filled += 1
-        return filled
+        return co_first_positions, co_senior_positions, authors, author_count
 
 
 def _find_text(node: ET.Element, path: str) -> str:
@@ -1072,56 +982,134 @@ def _clean_text(value: str) -> str:
     return " ".join(value.split())
 
 
-def _person_token(value: str) -> str:
-    return PERSON_TOKEN.sub("", value.lower())
+def _reconcile_bylines(
+    citation: Citation, pmc_authors: list[Author], co_first: set[int], co_senior: set[int]
+) -> None:
+    pubmed_authors = citation.authors
+    if not pmc_authors:
+        citation.notes.append("PMC author metadata incomplete; kept PubMed author list")
+        return
+
+    if not pubmed_authors:
+        citation.authors = pmc_authors
+        positions = {author.position: author.position for author in pmc_authors}
+    else:
+        matches = _match_bylines(pubmed_authors, pmc_authors)
+        in_agreement = len(pubmed_authors) == len(pmc_authors) and all(
+            matches.get(pubmed.position) is pmc for pubmed, pmc in zip(pubmed_authors, pmc_authors)
+        )
+        if not in_agreement:
+            citation.byline_conflict = True
+            citation.notes.append("PubMed and PMC bylines differ; kept the PubMed byline for review")
+
+        citation.authors = [
+            _merge_author_entries(pubmed, matches[pubmed.position], prefer_pmc=in_agreement)
+            if pubmed.position in matches else pubmed
+            for pubmed in pubmed_authors
+        ]
+        if not in_agreement:
+            return
+        positions = {pmc.position: pubmed_position for pubmed_position, pmc in matches.items()}
+
+    citation.co_first_positions = {positions[pos] for pos in co_first if pos in positions}
+    citation.co_senior_positions = {positions[pos] for pos in co_senior if pos in positions}
+    citation.source_for_roles = "pmc"
+    citation.notes.append("Author metadata sourced from PMC")
 
 
-def _authors_likely_same_person(left: Author, right: Author) -> bool:
-    left_last = _person_token(left.last_name)
-    right_last = _person_token(right.last_name)
-    if left_last and right_last and left_last != right_last:
+def _match_bylines(pubmed_authors: list[Author], pmc_authors: list[Author]) -> dict[int, Author]:
+    matches: dict[int, Author] = {}
+    used_pmc_positions: set[int] = set()
+    pmc_by_orcid: dict[str, list[Author]] = defaultdict(list)
+    pmc_by_surname: dict[str, list[Author]] = defaultdict(list)
+    for pmc in pmc_authors:
+        if pmc.orcid:
+            pmc_by_orcid[pmc.orcid].append(pmc)
+        surname_parts = _name_parts(pmc.last_name)
+        if surname_parts:
+            pmc_by_surname["".join(surname_parts)].append(pmc)
+            if len(surname_parts) > 1:
+                pmc_by_surname[surname_parts[-1]].append(pmc)
+
+    # Match unique shared ORCIDs before using names on the remaining entries.
+    for by_orcid in (True, False):
+        candidates: dict[int, list[Author]] = defaultdict(list)
+        pubmed_positions_by_pmc: dict[int, list[int]] = defaultdict(list)
+        for pubmed in pubmed_authors:
+            if pubmed.position in matches:
+                continue
+            if by_orcid:
+                possible_matches = pmc_by_orcid.get(pubmed.orcid, [])
+            else:
+                possible_matches = pmc_by_surname.get("".join(_name_parts(pubmed.last_name)), [])
+            for pmc in possible_matches:
+                if pmc.position in used_pmc_positions:
+                    continue
+                if by_orcid or _compatible_author_names(pubmed, pmc):
+                    candidates[pubmed.position].append(pmc)
+                    pubmed_positions_by_pmc[pmc.position].append(pubmed.position)
+
+        for pubmed_position, pmc_entries in candidates.items():
+            if len(pmc_entries) == 1 and len(pubmed_positions_by_pmc[pmc_entries[0].position]) == 1:
+                matches[pubmed_position] = pmc_entries[0]
+                used_pmc_positions.add(pmc_entries[0].position)
+    return matches
+
+
+def _name_parts(value: str) -> list[str]:
+    normalized = unicodedata.normalize("NFKD", value.casefold())
+    unaccented = "".join(char for char in normalized if not unicodedata.combining(char))
+    return re.findall(r"[^\W\d_]+", unaccented)
+
+
+def _compatible_author_names(pubmed: Author, pmc: Author) -> bool:
+    if pubmed.orcid and pmc.orcid and pubmed.orcid != pmc.orcid:
         return False
-    left_initials = (_person_token(left.initials) or _person_token(_initials_from_name(left.fore_name)))[:1]
-    right_initials = (_person_token(right.initials) or _person_token(_initials_from_name(right.fore_name)))[:1]
-    if left_initials and right_initials and left_initials != right_initials:
+    pubmed_surname = "".join(_name_parts(pubmed.last_name))
+    if not pubmed_surname:
         return False
-    return True
+    if pubmed_surname != "".join(_name_parts(pmc.last_name)):
+        return _has_pmc_surname_variant(pubmed, pmc)
 
-
-def _reconcile_pmc_author_name(pmc_author: Author, pubmed_author: Author) -> Author:
-    pmc_last_tokens = [token for token in re.split(r"[^A-Za-z0-9]+", pmc_author.last_name) if token]
-    pubmed_last_tokens = [token for token in re.split(r"[^A-Za-z0-9]+", pubmed_author.last_name) if token]
-    pmc_last_key = _person_token(pmc_author.last_name)
-    pubmed_last_key = _person_token(pubmed_author.last_name)
-    pmc_fore_key = _person_token(pmc_author.fore_name)
-    pubmed_fore_key = _person_token(pubmed_author.fore_name)
-    pmc_initial_key = _person_token(pmc_author.initials) or _person_token(_initials_from_name(pmc_author.fore_name))
-    pubmed_initial_key = _person_token(pubmed_author.initials) or _person_token(_initials_from_name(pubmed_author.fore_name))
-
-    # Some PMC records misplace an anglicized given-name token into <surname>,
-    # while PubMed keeps the canonical family/given split.
-    should_prefer_pubmed_name = (
-        pmc_author.position == pubmed_author.position
-        and bool(pmc_initial_key)
-        and pmc_initial_key == pubmed_initial_key
-        and bool(pubmed_last_key)
-        and len(pmc_last_tokens) > len(pubmed_last_tokens)
-        and pmc_last_key.endswith(pubmed_last_key)
-        and bool(pubmed_fore_key)
-        and bool(pmc_fore_key)
-        and pubmed_fore_key.startswith(pmc_fore_key)
+    pubmed_given = _name_parts(pubmed.fore_name) or list(pubmed.initials.lower())
+    pmc_given = _name_parts(pmc.fore_name) or list(pmc.initials.lower())
+    if not pubmed_given or not pmc_given:
+        return False
+    if "".join(pubmed_given) == "".join(pmc_given):
+        return True
+    return all(
+        left == right or (min(len(left), len(right)) == 1 and left[0] == right[0])
+        for left, right in zip(pubmed_given, pmc_given)
     )
-    if not should_prefer_pubmed_name:
-        return pmc_author
 
-    return Author(
-        position=pmc_author.position,
-        last_name=pubmed_author.last_name,
-        fore_name=pubmed_author.fore_name,
-        initials=pubmed_author.initials or pmc_author.initials,
-        affiliation=pmc_author.affiliation,
-        affiliation_blocks=list(pmc_author.affiliation_blocks),
-        orcid=pmc_author.orcid or pubmed_author.orcid,
+
+def _has_pmc_surname_variant(pubmed: Author, pmc: Author) -> bool:
+    # Some PMC records put an additional given name in the surname field.
+    pubmed_surname = "".join(_name_parts(pubmed.last_name))
+    pubmed_given = "".join(_name_parts(pubmed.fore_name))
+    pmc_surname_parts = _name_parts(pmc.last_name)
+    pmc_given = "".join(_name_parts(pmc.fore_name))
+    return bool(
+        len(pmc_surname_parts) > 1
+        and pmc_surname_parts[-1] == pubmed_surname
+        and pmc_given
+        and pmc_given + "".join(pmc_surname_parts[:-1]) == pubmed_given
+    )
+
+
+def _merge_author_entries(pubmed: Author, pmc: Author, *, prefer_pmc: bool) -> Author:
+    display = pubmed
+    if prefer_pmc and not _has_pmc_surname_variant(pubmed, pmc):
+        if len("".join(_name_parts(pmc.fore_name))) >= len("".join(_name_parts(pubmed.fore_name))):
+            display = pmc
+    primary, fallback = (pmc, pubmed) if prefer_pmc else (pubmed, pmc)
+    affiliations = _author_affiliation_blocks(primary) or _author_affiliation_blocks(fallback)
+    return replace(
+        display,
+        position=pubmed.position,
+        affiliation="; ".join(affiliations),
+        affiliation_blocks=affiliations,
+        orcid=primary.orcid or fallback.orcid,
     )
 
 

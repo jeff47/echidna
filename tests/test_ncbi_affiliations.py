@@ -1,5 +1,11 @@
 from app.models import Author, Citation
-from app.ncbi import NcbiClient, _extract_pmc_affiliation_maps, _extract_pmc_note_text_by_id, _extract_contrib_affiliation
+from app.ncbi import (
+    NcbiClient,
+    _extract_pmc_affiliation_maps,
+    _extract_pmc_note_text_by_id,
+    _extract_contrib_affiliation,
+    _reconcile_bylines,
+)
 from xml.etree import ElementTree as ET
 
 
@@ -247,139 +253,78 @@ def test_extract_pmc_enrichment_uses_note_rid_even_with_nonstandard_ref_type() -
     assert co_senior == {3, 4}
 
 
-def test_fill_missing_affiliations_from_pmc_values() -> None:
-    client = NcbiClient()
-    citation = Citation(
-        pmid="1",
-        pmcid="PMC1",
-        title="x",
-        journal="y",
-        print_year=2024,
-        print_date="2024",
-        authors=[
-            _author(1, "Rice", "Jeffrey", "J", ""),
-            _author(2, "Smith", "Amy", "A", "Already Present"),
-        ],
-        source_for_roles="pmc",
-    )
-
-    filled = client._fill_missing_affiliations(
-        citation,
-        {
-            1: "Institute A",
-            2: "Institute B",
-        },
-    )
-
-    assert filled == 1
-    assert citation.authors[0].affiliation == "Institute A"
-    assert citation.authors[0].affiliation_blocks == ["Institute A"]
-    assert citation.authors[1].affiliation == "Already Present"
+def _citation(*authors: Author) -> Citation:
+    return Citation("1", "PMC1", "Title", "Journal", 2024, "2024", list(authors), "pubmed")
 
 
-def test_replace_authors_from_pmc_prefers_pmc_author_list() -> None:
-    client = NcbiClient()
-    citation = Citation(
-        pmid="2",
-        pmcid="PMC2",
-        title="x",
-        journal="y",
-        print_year=2024,
-        print_date="2024",
-        authors=[_author(1, "Rice", "Jeffrey", "J", "")],
-        source_for_roles="pmc",
+def test_reconcile_bylines_preserves_pubmed_orcid_and_remaps_pmc_roles() -> None:
+    pubmed_author = _author(3, "O'Connor", "Kevin C", "KC", "Georgetown University")
+    pubmed_author.orcid = "0000-0002-1825-0097"
+    citation = _citation(
+        _author(1, "Rice", "Jeffrey", "J", ""),
+        pubmed_author,
     )
     pmc_authors = [
-        _author(1, "Rice", "Jeffrey", "J", "Institute A"),
-        _author(2, "Smith", "Amy", "A", "Institute B"),
+        _author(1, "Rice", "Jeffrey", "J", "PMC Institute"),
+        _author(2, "O'Connor", "Kevin C.", "KC", ""),
     ]
 
-    changed = client._replace_authors_from_pmc(citation, pmc_authors)
+    _reconcile_bylines(citation, pmc_authors, set(), {1, 2})
 
-    assert changed is True
-    assert len(citation.authors) == 2
-    assert citation.authors[0].affiliation == "Institute A"
+    assert citation.source_for_roles == "pmc"
+    assert not citation.byline_conflict
+    assert citation.co_senior_positions == {1, 3}
+    assert citation.authors[0].affiliation == "PMC Institute"
+    assert citation.authors[1].orcid == pubmed_author.orcid
+    assert citation.authors[1].affiliation_blocks == ["Georgetown University"]
 
 
-def test_replace_authors_from_pmc_preserves_better_pubmed_person_name_fields() -> None:
-    client = NcbiClient()
-    citation = Citation(
-        pmid="40307450",
-        pmcid="PMC12990214",
-        title="x",
-        journal="y",
-        print_year=2025,
-        print_date="2025",
-        authors=[_author(1, "Wu", "Hsin-Jung Joyce", "HJ", "")],
-        source_for_roles="pmc",
-    )
-    pmc_authors = [
-        _author(1, "Joyce Wu", "Hsin-Jung", "HJ", "Institute A"),
-    ]
-    pubmed_authors = [
-        _author(1, "Wu", "Hsin-Jung Joyce", "HJ", ""),
-    ]
+def test_reconcile_bylines_preserves_better_pubmed_name_fields() -> None:
+    citation = _citation(_author(1, "Wu", "Hsin-Jung Joyce", "HJ", ""))
+    pmc_authors = [_author(1, "Joyce Wu", "Hsin-Jung", "HJ", "Institute A")]
 
-    changed = client._replace_authors_from_pmc(
-        citation,
-        pmc_authors,
-        pubmed_authors=pubmed_authors,
-    )
+    _reconcile_bylines(citation, pmc_authors, set(), set())
 
-    assert changed is True
+    assert citation.source_for_roles == "pmc"
     assert citation.authors[0].last_name == "Wu"
     assert citation.authors[0].fore_name == "Hsin-Jung Joyce"
     assert citation.authors[0].affiliation == "Institute A"
 
 
-def test_fill_missing_affiliations_from_pubmed_after_pmc_replace() -> None:
-    client = NcbiClient()
-    citation = Citation(
-        pmid="3",
-        pmcid="PMC3",
-        title="x",
-        journal="y",
-        print_year=2024,
-        print_date="2024",
-        authors=[
-            _author(1, "O'Connor", "Kevin C.", "KC", ""),
-            _author(2, "Smith", "Amy", "A", ""),
-        ],
-        source_for_roles="pmc",
-    )
-    pubmed_authors = [
-        _author(1, "O'Connor", "Kevin C", "KC", "Department of Neurology, Example University"),
-        _author(2, "Smith", "Amy", "A", ""),
-    ]
+def test_reconcile_bylines_keeps_pubmed_order_when_pmc_is_reordered_or_incomplete() -> None:
+    jane = _author(1, "Doe", "Jane", "J", "")
+    jane.orcid = "0000-0002-1825-0097"
+    pmc_jane = _author(2, "Doe", "Jenny", "J", "Jane Institute")
+    pmc_jane.orcid = jane.orcid
+    john = _author(2, "Doe", "John", "J", "")
+    ada = _author(3, "Reed", "Ada", "A", "")
+    citation = _citation(jane, john, ada)
+    pmc_authors = [_author(1, "Doe", "John", "J", "John Institute"), pmc_jane]
 
-    filled = client._fill_missing_affiliations_from_pubmed(citation, pubmed_authors)
+    _reconcile_bylines(citation, pmc_authors, {1, 2}, set())
 
-    assert filled == 1
-    assert citation.authors[0].affiliation == "Department of Neurology, Example University"
-    assert citation.authors[0].affiliation_blocks == ["Department of Neurology, Example University"]
-    assert citation.authors[1].affiliation == ""
+    assert citation.byline_conflict
+    assert citation.source_for_roles == "pubmed"
+    assert citation.co_first_positions == set()
+    assert [author.fore_name for author in citation.authors] == ["Jane", "John", "Ada"]
+    assert [author.affiliation for author in citation.authors] == ["Jane Institute", "John Institute", ""]
 
 
-def test_fill_missing_affiliations_from_pubmed_skips_name_mismatch() -> None:
-    client = NcbiClient()
-    citation = Citation(
-        pmid="4",
-        pmcid="PMC4",
-        title="x",
-        journal="y",
-        print_year=2024,
-        print_date="2024",
-        authors=[_author(1, "O'Connor", "Kevin", "K", "")],
-        source_for_roles="pmc",
-    )
-    pubmed_authors = [
-        _author(1, "Smith", "Amy", "A", "Department of Neurology, Example University"),
-    ]
+def test_reconcile_bylines_does_not_copy_metadata_for_conflicting_or_ambiguous_names() -> None:
+    jane = _author(1, "Doe", "Jane", "J", "")
+    jane.orcid = "0000-0002-1825-0097"
+    citation = _citation(jane, _author(2, "Doe", "John", "J", ""))
+    pmc_jane = _author(1, "Doe", "Jane", "J", "Wrong Institute")
+    pmc_jane.orcid = "0000-0001-9998-916X"
+    pmc_authors = [pmc_jane, _author(2, "Doe", "J", "J", "Ambiguous Institute")]
 
-    filled = client._fill_missing_affiliations_from_pubmed(citation, pubmed_authors)
+    _reconcile_bylines(citation, pmc_authors, set(), {2})
 
-    assert filled == 0
-    assert citation.authors[0].affiliation == ""
+    assert citation.byline_conflict
+    assert citation.source_for_roles == "pubmed"
+    assert citation.co_senior_positions == set()
+    assert citation.authors[0].orcid == jane.orcid
+    assert [author.affiliation for author in citation.authors] == ["", ""]
 
 
 def test_extract_contrib_affiliation_handles_multi_rid_and_labels() -> None:

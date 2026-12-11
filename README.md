@@ -58,6 +58,8 @@ Save one JSON object per PI in a `.json` file. Include all four fields.
 
 On the start page, choose **Import PI Seed** and select the file. The import fills the editable author name, ORCID, and affiliation. Update or clear the affiliation before choosing **Find author matches**. Step 1 uses the submitted affiliation to highlight matching institutions. The imported PMID count appears next to the seed control. Use **Remove QVR PMIDs** to clear the seed list or import another seed to replace it.
 
+For manual entry, use given name followed by surname (`Zhiyong Lu`) or put the surname first with a comma (`Lu, Zhiyong`). Use the comma form for compound surnames and standard capitalization for full names. Use capital letters or periods for initials (`Lu Z` or `Lu, Z.`).
+
 Use **Paste PMIDs** or upload a PMID text file to add publications. The seed list is submitted separately and carries the **QVR** badge, including duplicates in the manual sources. Additional PMIDs from the text box or text upload carry the **user** badge. LitSense can add a badge independently. Set the year and publication filters, then choose **Find author matches**.
 
 Choose **Clear** to empty the query inputs and restore the default publication filters.
@@ -134,7 +136,9 @@ python -m pytest
 - Overall: selected investigator appears in citation and citation year is within configured range.
 - First: investigator is first author, or is marked co-first in PMC XML.
 - Senior: investigator is last author, or is marked co-senior/joint-supervising in PMC XML.
-- If no PMC role data is available, first and senior authorship use the PubMed byline order. A sole author counts as both. Middle-author matches still require review where missing PMC role data could affect the count.
+- First and last positions refer to named individuals in the byline. A sole individual counts as both.
+- If no PMC role data is available, first and senior authorship use the PubMed byline order. Middle-author matches still require review where missing PMC role data could affect the count.
+- When PubMed and PMC disagree on the people or their order, the report keeps the PubMed byline and asks the user to verify the role. Metadata can be carried across only for a uniquely matched author.
 
 ## Current limitations
 

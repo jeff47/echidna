@@ -31,7 +31,9 @@ from app.main import (
     _partition_excluded_citation_rows,
     _save_run_to_disk,
     _deserialize_author,
+    _deserialize_citation,
     _serialize_author,
+    _serialize_citation,
     _selected_default_excluded_type_terms,
     _version_label,
     _with_row_render_fields,
@@ -98,6 +100,16 @@ def test_author_serialization_roundtrip_preserves_affiliation_blocks() -> None:
     assert payload["affiliation_blocks"] == ["Inst A", "Inst B"]
     assert restored.affiliation == "Inst A; Inst B"
     assert restored.affiliation_blocks == ["Inst A", "Inst B"]
+
+
+def test_citation_serialization_preserves_byline_conflict() -> None:
+    citation = _citation("101")
+    citation.byline_conflict = True
+    payload = _serialize_citation(citation)
+
+    assert _deserialize_citation(payload).byline_conflict
+    del payload["byline_conflict"]
+    assert not _deserialize_citation(payload).byline_conflict
 
 
 def test_deserialize_author_backfills_affiliation_blocks_from_legacy_affiliation() -> None:

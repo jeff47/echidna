@@ -252,8 +252,8 @@ def _to_author_list_html(citation: Citation, highlight_positions: set[int]) -> s
 
 
 def _report_author_roles(citation: Citation, matched_positions: set[int]) -> list[dict[str, str]]:
-    first_positions = {1} | citation.co_first_positions
-    senior_positions = {len(citation.authors)} | citation.co_senior_positions
+    first_positions = {citation.first_author_position} | citation.co_first_positions
+    senior_positions = {citation.last_author_position} | citation.co_senior_positions
     authors = []
     for author in citation.authors:
         if author.position not in matched_positions:
@@ -791,11 +791,14 @@ def _missing_affiliation_reason(citation: Citation, affiliation: str) -> str:
     if not citation.pmcid:
         return "No PMCID mapping, and PubMed author entry has no affiliation."
 
+    if citation.byline_conflict:
+        return "PubMed and PMC bylines differ, and no verified affiliation is available for this author."
+
     if citation.source_for_roles == "pubmed":
         for note in citation.notes:
             if note.startswith("PMC fetch/parse failed"):
                 return f"{note}; PubMed author entry has no affiliation."
-        return "PMC unavailable, and PubMed author entry has no affiliation."
+        return "PMC author information unavailable, and PubMed author entry has no affiliation."
 
     if any("Author metadata sourced from PMC" in note for note in citation.notes):
         return "PMC author entry for this contributor does not include affiliation text."
@@ -876,6 +879,8 @@ def _build_citation_selection_rows(
         has_multiple_matches = len(all_positions) > 1
         has_initials_match = "initials" in all_methods
         review_reasons: list[str] = []
+        if citation.byline_conflict:
+            review_reasons.append("PubMed and PMC bylines differ")
         if not has_confident_definitive_match(
             citation,
             all_positions,
@@ -1575,6 +1580,7 @@ def _serialize_citation(citation: Citation) -> dict[str, Any]:
         "source_tags": sorted(citation.source_tags),
         "update_in_pmids": sorted(citation.update_in_pmids),
         "update_of_pmids": sorted(citation.update_of_pmids),
+        "byline_conflict": citation.byline_conflict,
     }
 
 
@@ -1596,6 +1602,7 @@ def _deserialize_citation(payload: dict[str, Any]) -> Citation:
         source_tags={str(v) for v in payload.get("source_tags", [])},
         update_in_pmids={str(v) for v in payload.get("update_in_pmids", [])},
         update_of_pmids={str(v) for v in payload.get("update_of_pmids", [])},
+        byline_conflict=bool(payload.get("byline_conflict", False)),
     )
 
 

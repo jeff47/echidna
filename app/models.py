@@ -33,6 +33,15 @@ class Citation:
     source_tags: set[str] = field(default_factory=set)
     update_in_pmids: set[str] = field(default_factory=set)
     update_of_pmids: set[str] = field(default_factory=set)
+    byline_conflict: bool = False
+
+    @property
+    def first_author_position(self) -> int:
+        return min((author.position for author in self.authors), default=0)
+
+    @property
+    def last_author_position(self) -> int:
+        return max((author.position for author in self.authors), default=0)
 
 
 @dataclass(slots=True)

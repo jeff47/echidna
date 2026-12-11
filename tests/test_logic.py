@@ -72,9 +72,13 @@ def test_parse_target_name_accepts_surname_initial_formats() -> None:
         ("Rice, J", "initials", "rice", "j", "j"),
         ("Rice, J.", "initials", "rice", "j", "j"),
         ("RiCe, jS", "initials", "rice", "js", "js"),
+        ("Chen, Bo", "full", "chen", "bo", "b"),
+        ("Bo Chen", "full", "chen", "bo", "b"),
+        ("Zhiyong Lu", "full", "lu", "zhiyong", "z"),
+        ("ada ng", "full", "ng", "ada", "a"),
     ],
 )
-def test_parse_target_name_accepts_comma_forms_and_mixed_case(
+def test_parse_target_name_accepts_full_names_and_initials(
     raw: str,
     style: str,
     surname: str,
@@ -954,6 +958,25 @@ def test_pubmed_role_warning_depends_on_author_position(
     assert row.uncertainty_reasons == (
         ["PMC missing; co-first/co-senior not detectable"] if needs_review else []
     )
+
+
+@pytest.mark.parametrize("byline_conflict", [False, True])
+def test_analysis_uses_last_personal_position_and_reviews_conflicting_bylines(byline_conflict: bool) -> None:
+    citation = _citation(
+        "21",
+        2025,
+        [_author(1, "Lee", "Ann", "A", ""), _author(3, "Doe", "Jane", "J", "")],
+        source="pubmed",
+    )
+    citation.byline_conflict = byline_conflict
+    citation.source_tags = {"qvr"}
+    clusters, matches = build_clusters([citation], parse_target_name("Jane Doe"))
+
+    result = analyze_citations([citation], matches, {clusters[0].cluster_id}, 2021, 2026)
+
+    assert result.rows[0].counted_senior is True
+    assert result.rows[0].include is (not byline_conflict)
+    assert result.uncertain_indices == ([0] if byline_conflict else [])
 
 
 def test_analyze_citations_forced_include_overrides_exclusion_and_window() -> None:

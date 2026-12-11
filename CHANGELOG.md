@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed full-name parsing for short surnames such as Lu and Ng.
+- Reconciled PubMed and PMC bylines by author, preserved matching metadata, and flagged conflicting bylines for role review. First and last positions use named individuals when the byline includes a group.
 - Enabled **Include preprints** by default on the start page.
 - Added a **Clear** button to reset the query inputs and publication filters on the start page.
 - Added [PI seed JSON import](README.md#pi-seed-json-format) to prefill editable author name, ORCID, and affiliation fields and load curated PMIDs separately from manual input.

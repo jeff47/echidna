@@ -799,7 +799,7 @@ def _looks_like_initial_token(token: str) -> bool:
         return False
     if len(cleaned) == 1:
         return True
-    return token.isupper() or "." in token or len(cleaned) <= 2
+    return token.isupper() or "." in token or (len(cleaned) == 2 and token[-1].isupper())
 
 
 def _surname_tokens(value: str) -> list[str]:
@@ -2025,12 +2025,14 @@ def has_confident_definitive_match(
     if not positions or not (orcid_confirmed or "qvr" in citation.source_tags):
         return False
 
-    last_position = len(citation.authors)
-    if citation.source_for_roles == "pubmed" and not positions.issubset({1, last_position}):
+    byline_ends = {citation.first_author_position, citation.last_author_position}
+    if citation.byline_conflict or (
+        citation.source_for_roles == "pubmed" and not positions.issubset(byline_ends)
+    ):
         return False
 
-    first_positions = {1} | citation.co_first_positions
-    senior_positions = {last_position} | citation.co_senior_positions
+    first_positions = {citation.first_author_position} | citation.co_first_positions
+    senior_positions = {citation.last_author_position} | citation.co_senior_positions
     roles = {(position in first_positions, position in senior_positions) for position in positions}
     return len(roles) == 1
 
@@ -2089,16 +2091,19 @@ def analyze_citations(
         if any(m.method == "initials" for m in selected_mentions) and not has_definitive_match:
             reasons.append("matched by initials fallback")
 
-        last_position = len(citation.authors)
+        first_position = citation.first_author_position
+        last_position = citation.last_author_position
         selected_positions = {m.position for m in selected_mentions}
-        if (
+        if citation.byline_conflict:
+            reasons.append("PubMed and PMC bylines differ; verify author position and role")
+        elif (
             citation.source_for_roles == "pubmed"
-            and last_position > 1
-            and not selected_positions.intersection({1, last_position})
+            and first_position != last_position
+            and not selected_positions.intersection({first_position, last_position})
         ):
             reasons.append("PMC missing; co-first/co-senior not detectable")
 
-        first_positions = {1} | citation.co_first_positions
+        first_positions = {first_position} | citation.co_first_positions
         senior_positions = {last_position} | citation.co_senior_positions
 
         counted_first = bool(first_positions & selected_positions)

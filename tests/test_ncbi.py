@@ -1,4 +1,5 @@
 import httpx
+import pytest
 
 import app.ncbi as ncbi_module
 from app.ncbi import (
@@ -70,6 +71,7 @@ def test_parse_pubmed_author_orcid_from_identifier() -> None:
               <JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue>
             </Journal>
             <AuthorList>
+              <Author><CollectiveName>Research Group</CollectiveName></Author>
               <Author>
                 <LastName>Doe</LastName>
                 <ForeName>Jane</ForeName>
@@ -88,6 +90,7 @@ def test_parse_pubmed_author_orcid_from_identifier() -> None:
     assert len(citations) == 1
     assert len(citations[0].authors) == 1
     assert citations[0].authors[0].orcid == "0000-0002-1825-0097"
+    assert citations[0].first_author_position == citations[0].last_author_position == 2
 
 def test_parse_pubmed_title_with_embedded_tags() -> None:
     xml = """
@@ -356,10 +359,17 @@ def test_extract_litsense_pmids_from_nested_payload() -> None:
     assert pmids == {"12345", "67890", "111213"}
 
 
-def test_build_litsense_author_query_uses_last_name_and_first_initial() -> None:
-    query = _build_litsense_author_query(seed_pmid="39164478", author_name="Jeffrey Stephen Rice")
-
-    assert query == "39164478 Rice J"
+@pytest.mark.parametrize(
+    ("pmid", "author_name", "expected_query"),
+    [
+        ("39164478", "Jeffrey Stephen Rice", "39164478 Rice J"),
+        ("37268776", "Zhiyong Lu", "37268776 Lu Z"),
+    ],
+)
+def test_build_litsense_author_query_uses_last_name_and_first_initial(
+    pmid: str, author_name: str, expected_query: str
+) -> None:
+    assert _build_litsense_author_query(seed_pmid=pmid, author_name=author_name) == expected_query
 
 
 def test_fetch_litsense_pmids_by_query_uses_percent_encoded_spaces(monkeypatch) -> None:
