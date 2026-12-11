@@ -43,6 +43,17 @@ from app.models import Author, AuthorMatch, Citation, Cluster, ReportRow
 from app.usage import record_usage_run
 
 
+@pytest.fixture(autouse=True)
+def stub_public_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import main as main_module
+
+    monkeypatch.setattr(main_module.client, "search_author_pmids", lambda *args, **kwargs: (set(), []))
+    monkeypatch.setattr(
+        main_module.orcid_client, "fetch_work_identifiers",
+        lambda *args: {"pmid": set(), "doi": set(), "pmcid": set()},
+    )
+
+
 def _citation(pmid: str, *, year: int = 2024) -> Citation:
     return Citation(
         pmid=pmid,
@@ -1087,7 +1098,6 @@ def test_disambiguate_accepts_orcid_with_no_submitted_pmids(monkeypatch: pytest.
 
     monkeypatch.setattr(main_module.client, "fetch_litsense_pmids_by_orcid", search_by_orcid)
     monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids: [_citation(pmid) for pmid in pmids])
-    monkeypatch.setattr(main_module.orcid_client, "match_citations", lambda *args: {})
     monkeypatch.setattr(main_module.orcid_client, "match_affiliations", lambda *args: {})
 
     client = TestClient(fastapi_app)
@@ -1101,6 +1111,70 @@ def test_disambiguate_accepts_orcid_with_no_submitted_pmids(monkeypatch: pytest.
     run = main_module._load_run_from_disk(run_id)
     assert run is not None
     assert [(citation.pmid, citation.source_tags) for citation in run.citations] == [("111", {"litsense"})]
+
+
+def test_disambiguate_discovers_orcid_and_pubmed_works_without_submitted_pmids(
+    monkeypatch: pytest.MonkeyPatch, tmp_path,
+) -> None:
+    from app import main as main_module
+
+    orcid = "0000-0002-1428-090X"
+    monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(main_module, "USAGE_DB_PATH", tmp_path / "usage.db")
+    fetches: list[str] = []
+    orcid_lookups: list[str] = []
+
+    def fetch_works(target_orcid: str) -> dict[str, set[str]]:
+        orcid_lookups.append(target_orcid)
+        return {"pmid": {"111", "888"}, "doi": {"10.1000/article"}, "pmcid": {"PMC333"}}
+
+    def search_author(target, *, target_orcid, aliases, start_year, end_year):
+        assert target.surname == "rice" and target_orcid == orcid
+        assert not aliases and (start_year, end_year) == (2020, 2026)
+        return {"111", "444"}, ["PubMed surname and initials search returned 200 of 400 results"]
+
+    def fetch_citations(pmids: list[str]) -> list[Citation]:
+        fetches.extend(pmids)
+        citations = [_citation(pmid) for pmid in pmids]
+        for citation in citations:
+            if citation.pmid == "222":
+                citation.doi = "10.1000/ARTICLE"
+            if citation.pmid == "888":
+                citation.authors = [Author(1, "Lee", "Sam", "S", "Example University")]
+        return citations
+
+    monkeypatch.setattr(main_module.orcid_client, "fetch_work_identifiers", fetch_works)
+    monkeypatch.setattr(main_module.orcid_client, "match_affiliations", lambda *args: {})
+    monkeypatch.setattr(main_module.client, "fetch_litsense_pmids_by_orcid", lambda **kwargs: set())
+    monkeypatch.setattr(main_module.client, "resolve_pmcids", lambda ids: ({"333": "PMC333"}, []))
+    monkeypatch.setattr(main_module.client, "search_doi_pmids", lambda ids: ({"222", "999"}, []))
+    monkeypatch.setattr(main_module.client, "search_author_pmids", search_author)
+    monkeypatch.setattr(main_module.client, "fetch_citations", fetch_citations)
+
+    client = TestClient(fastapi_app)
+    response = client.post(
+        "/disambiguate",
+        data={"author_name": "Jeffrey Rice", "author_orcid": orcid, "start_year": "2020", "end_year": "2026"},
+        follow_redirects=False,
+    )
+    run_id = _queued_run_id(response)
+    assert _wait_for_disambiguation_job(client, run_id)["status"] == "completed"
+    run = main_module._load_run_from_disk(run_id)
+    assert run is not None
+    assert orcid_lookups == [orcid]
+    assert fetches == ["111", "222", "333", "444", "888", "999"]
+    assert {citation.pmid: citation.source_tags for citation in run.citations} == {
+        "111": {"orcid_works", "pubmed_search"},
+        "222": {"orcid_works"},
+        "333": {"orcid_works"},
+        "444": {"pubmed_search"},
+        "888": {"orcid_works"},
+    }
+    assert run.orcid_identifier_matches == {"111": ["pmid"], "222": ["doi"], "333": ["pmcid"], "888": ["pmid"]}
+    assert run.warnings == ["PubMed surname and initials search returned 200 of 400 results"]
+    result = client.get(f"/runs/{run_id}")
+    assert "1 ORCID work(s) with no matching author in the byline" in result.text
+    assert "https://pubmed.ncbi.nlm.nih.gov/888/" in result.text
 
 
 def test_disambiguate_rejects_oversized_pmid_upload_before_upstream_calls(

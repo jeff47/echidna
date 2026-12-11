@@ -2,6 +2,7 @@ import httpx
 import pytest
 
 import app.ncbi as ncbi_module
+from app.logic import parse_target_name
 from app.ncbi import (
     LITSENSE_AUTHOR_URL,
     NcbiClient,
@@ -54,6 +55,30 @@ def test_retry_delay_prefers_retry_after_header() -> None:
 def test_retry_delay_uses_backoff_when_header_missing() -> None:
     response = httpx.Response(429)
     assert _retry_delay_seconds(response, attempt=2) == 2.4
+
+
+def test_search_author_pmids_bounds_each_query_and_keeps_partial_results(monkeypatch) -> None:
+    client = NcbiClient()
+    requests = []
+
+    def request(url, *, params):
+        requests.append(params)
+        if "[fau]" in params["term"]:
+            raise httpx.ReadTimeout("full-name query timed out")
+        return httpx.Response(200, json={"esearchresult": {"count": "250", "idlist": ["123"]}})
+
+    monkeypatch.setattr(client, "_request", request)
+    pmids, warnings = client.search_author_pmids(
+        parse_target_name("Jane Doe"), target_orcid="", aliases=[], start_year=2020, end_year=2024,
+    )
+    dates = ' AND ("2020/01/01"[dp] : "2024/12/31"[dp])'
+    assert [params["term"] for params in requests] == ['"doe jane"[fau]' + dates, '"doe j"[au]' + dates]
+    assert all(params["retmax"] == "200" for params in requests)
+    assert pmids == {"123"}
+    assert warnings == [
+        "PubMed full name search unavailable",
+        "PubMed surname and initials search returned 1 of 250 results",
+    ]
 
 
 

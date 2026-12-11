@@ -38,6 +38,11 @@ def test_extract_work_identifiers_collects_doi_pmid_pmcid() -> None:
                         {"external-id-type": "doi", "external-id-value": "https://doi.org/10.1000/ABC.1"},
                         {"external-id-type": "pmid", "external-id-value": "12345"},
                         {"external-id-type": "pmcid", "external-id-value": "PMC54321"},
+                        {"external-id-type": "doi", "external-id-value": "10.1000/book",
+                         "external-id-relationship": "part-of"},
+                        {"external-id-type": "pmid", "external-id-value": "not-123"},
+                        {"external-id-type": "pmcid", "external-id-value": "PMC54322",
+                         "external-id-relationship": "version-of"},
                     ]
                 }
             }
@@ -46,9 +51,20 @@ def test_extract_work_identifiers_collects_doi_pmid_pmcid() -> None:
 
     identifiers = _extract_work_identifiers(payload)
 
-    assert "10.1000/abc.1" in identifiers["doi"]
-    assert "12345" in identifiers["pmid"]
-    assert "PMC54321" in identifiers["pmcid"]
+    assert identifiers == {"doi": {"10.1000/abc.1"}, "pmid": {"12345"}, "pmcid": {"PMC54321"}}
+
+
+def test_fetch_work_identifiers_uses_public_endpoint_without_credentials(monkeypatch) -> None:
+    client = OrcidClient(client_id="", client_secret="", api_base_url="https://pub.orcid.org/v3.0")
+
+    def request(method, url, *, headers):
+        assert method == "GET"
+        assert url == "https://pub.orcid.org/v3.0/0000-0002-1825-0097/works"
+        assert headers == {"Accept": "application/json"}
+        return httpx.Response(200, json={"group": []}, request=httpx.Request(method, url))
+
+    monkeypatch.setattr(client, "_request", request)
+    assert client.fetch_work_identifiers("0000-0002-1825-0097") == {"pmid": set(), "pmcid": set(), "doi": set()}
 
 
 def test_match_citations_matches_by_any_identifier() -> None:

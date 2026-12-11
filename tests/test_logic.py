@@ -979,6 +979,31 @@ def test_analysis_uses_last_personal_position_and_reviews_conflicting_bylines(by
     assert result.uncertain_indices == ([0] if byline_conflict else [])
 
 
+def test_orcid_discovered_work_with_initials_only_still_requires_author_review() -> None:
+    citation = _citation("22", 2025, [_author(1, "Doe", "", "J", "Example University")])
+    citation.source_tags = {"orcid_works"}
+    clusters, matches = build_clusters([citation], parse_target_name("Jane Doe"))
+
+    result = analyze_citations(
+        [citation], matches, {clusters[0].cluster_id}, 2021, 2026,
+        orcid_identifier_matches={"22": ["doi"]},
+    )
+
+    assert result.uncertain_indices == [0]
+    assert result.rows[0].uncertainty_reasons == ["matched by initials fallback"]
+
+
+def test_pubmed_only_name_match_requires_author_verification() -> None:
+    citation = _citation("23", 2025, [_author(1, "Doe", "Jane", "J", "Example University")])
+    citation.source_tags = {"pubmed_search"}
+    clusters, matches = build_clusters([citation], parse_target_name("Jane Doe"))
+
+    result = analyze_citations([citation], matches, {clusters[0].cluster_id}, 2021, 2026)
+
+    assert not result.rows[0].include
+    assert result.rows[0].uncertainty_reasons == ["PubMed search match needs author verification"]
+
+
 def test_analyze_citations_forced_include_overrides_exclusion_and_window() -> None:
     target = parse_target_name("Jane Doe")
     citation = _citation(

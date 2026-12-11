@@ -28,6 +28,8 @@
     .seed-affiliation { white-space: pre-line; }
     .source-user { background: #a7f3d0; color: #065f46; }
     .source-litsense { background: #bfdbfe; color: #1e3a8a; }
+    .source-orcid-works { background: #dcfce7; color: #14532d; }
+    .source-pubmed-search { background: #e0e7ff; color: #312e81; }
     .source-stack { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; }
     .source-stack .source-badge, .source-stack .orcid-badge { margin-left: 0; }
     .source-cell { vertical-align: top; }
@@ -153,10 +155,21 @@
     {% endif %}
 
     {% if errors %}
-      <p class="error">Some retrieval errors occurred: {{ errors|join('; ') }}</p>
+      <p class="error">Publication retrieval notices: {{ errors|join('; ') }}</p>
     {% endif %}
     {% if orcid_sync_error %}
       <p class="muted">{{ orcid_sync_error }}</p>
+    {% endif %}
+
+    {% if unmatched_orcid_works %}
+      <details>
+        <summary>{{ unmatched_orcid_works|length }} ORCID work(s) with no matching author in the byline</summary>
+        <ul>
+          {% for citation in unmatched_orcid_works %}
+            <li><a href="https://pubmed.ncbi.nlm.nih.gov/{{ citation.pmid }}/">{{ citation.title }}</a></li>
+          {% endfor %}
+        </ul>
+      </details>
     {% endif %}
 
     {% if clusters %}
@@ -164,7 +177,7 @@
     {% endif %}
 
     {% if not clusters %}
-      <p>No author matches found in supplied PMIDs.</p>
+      <p>No author matches found in the retrieved publications.</p>
     {% else %}
       <form method="post" action="/citation-select">
         <input type="hidden" name="run_id" value="{{ run_id }}">

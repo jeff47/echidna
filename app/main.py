@@ -33,6 +33,8 @@ from app.logic import (
     format_summary,
     has_confident_definitive_match,
     is_review_article,
+    match_author,
+    normalize_orcid,
     normalize_publication_type,
     parse_type_terms,
     parse_pmids,
@@ -44,7 +46,7 @@ from app.logic import (
     _has_distinctive_institution_overlap,
 )
 from app.auth import verify_password_against_hash
-from app.models import AuthorMatch, Citation, Cluster
+from app.models import Author, AuthorMatch, Citation, Cluster
 from app.ncbi import NcbiClient, _normalize_affiliation_text, split_chunks
 from app.orcid import OrcidClient
 from app.perf import perf_logging_enabled
@@ -120,7 +122,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LANDING_IMAGE_PATH = PROJECT_ROOT / "echidna.jpg"
 FAVICON_PATH = PROJECT_ROOT / "favicon.ico"
 ORCID_AFFILIATION_LEVEL_RANK = {"verified": 4, "likely": 3, "contains": 2, "possible": 1}
-CITATION_SOURCE_ORDER = ("qvr", "user", "litsense")
+CITATION_SOURCE_ORDER = ("qvr", "user", "litsense", "orcid_works", "pubmed_search")
 PREPRINT_PUBLICATION_TYPE = "preprint"
 CITATION_SOURCE_BADGE_META: dict[str, dict[str, str]] = {
     "qvr": {
@@ -137,6 +139,16 @@ CITATION_SOURCE_BADGE_META: dict[str, dict[str, str]] = {
         "label": "litsense",
         "class": "source-badge source-litsense",
         "title": "Publication found by NCBI’s LitSense author search for PubMed publications.",
+    },
+    "orcid_works": {
+        "label": "ORCID works",
+        "class": "source-badge source-orcid-works",
+        "title": "Publication identified from a work on the investigator’s public ORCID record.",
+    },
+    "pubmed_search": {
+        "label": "PubMed search",
+        "class": "source-badge source-pubmed-search",
+        "title": "Publication returned by the bounded PubMed author search.",
     },
 }
 
@@ -881,10 +893,15 @@ def _build_citation_selection_rows(
         review_reasons: list[str] = []
         if citation.byline_conflict:
             review_reasons.append("PubMed and PMC bylines differ")
+        if citation.source_tags == {"pubmed_search"} and "orcid" not in all_methods:
+            review_reasons.append("PubMed search match needs author verification")
+        has_work_orcid = bool((orcid_identifier_matches or {}).get(pmid))
+        if "orcid_works" in citation.source_tags:
+            has_work_orcid = has_work_orcid and len(all_positions) == 1 and all_methods == {"given"}
         if not has_confident_definitive_match(
             citation,
             all_positions,
-            orcid_confirmed="orcid" in all_methods or bool((orcid_identifier_matches or {}).get(pmid)),
+            orcid_confirmed="orcid" in all_methods or has_work_orcid,
         ):
             if has_no_affiliation:
                 review_reasons.append("No affiliation listed for matched author")
@@ -1798,6 +1815,14 @@ def _disambiguation_result_context(
 ) -> dict[str, object]:
     eligible_citations = [citation for citation in run.citations if citation.pmid not in run.excluded_pmids]
     eligible_matches = [match for match in run.matches if match.pmid not in run.excluded_pmids]
+    matched_pmids = {match.pmid for match in eligible_matches}
+    unmatched_orcid_works = sorted(
+        (
+            citation for citation in eligible_citations
+            if "orcid_works" in citation.source_tags and citation.pmid not in matched_pmids
+        ),
+        key=lambda citation: -(citation.print_year or 0),
+    )
     citation_by_pmid = {citation.pmid: citation for citation in eligible_citations}
     cluster_label_by_id = {cluster.cluster_id: cluster.label for cluster in run.clusters}
 
@@ -1875,6 +1900,7 @@ def _disambiguation_result_context(
         "cluster_affiliation_display_rows": cluster_affiliation_display_rows,
         "seed_affiliation": run.seed_affiliation,
         "errors": [*run.warnings, *(errors or [])],
+        "unmatched_orcid_works": unmatched_orcid_works,
         "missing_affiliation_rows": missing_affiliation_rows,
         "excluded_citation_rows": excluded_citation_rows,
         "excluded_citation_rows_by_type": excluded_citation_rows_by_type,
@@ -1918,7 +1944,7 @@ def _run_disambiguation_job(
     disambiguate_started_at = time.perf_counter() if perf_enabled else 0.0
     user_pubmed_fetch_seconds = 0.0
     litsense_query_seconds = 0.0
-    litsense_pubmed_fetch_seconds = 0.0
+    discovered_pubmed_fetch_seconds = 0.0
     sanitize_seconds = 0.0
     orcid_identifier_seconds = 0.0
     filter_seconds = 0.0
@@ -1926,12 +1952,12 @@ def _run_disambiguation_job(
     orcid_affiliation_seconds = 0.0
     save_run_seconds = 0.0
     user_chunk_count = 0
-    litsense_chunk_count = 0
+    discovery_chunk_count = 0
     target_orcid = request_state.target_orcid
     target = parse_target_name(request_state.author_name)
     window_start = None if request_state.all_years_enabled else request_state.start_year
     window_end = None if request_state.all_years_enabled else request_state.end_year
-    litsense_extra_pmids: list[str] = []
+    discovered_pmids: list[str] = []
 
     try:
         _update_disambiguation_job(
@@ -2009,29 +2035,86 @@ def _run_disambiguation_job(
         if perf_enabled:
             litsense_query_seconds = time.perf_counter() - stage_started_at
 
-        existing_pmids = {citation.pmid for citation in citations}
-        litsense_extra_pmids = sorted(
-            (litsense_pmid_pmids | litsense_orcid_pmids) - submitted_pmids - existing_pmids,
-            key=int,
+        work_identifiers: dict[str, set[str]] | None = None
+        pmc_work_pmids: dict[str, str] = {}
+        doi_work_pmids: set[str] = set()
+        orcid_sync_warnings: list[str] = []
+        if target_orcid:
+            _update_disambiguation_job(run_id, status="running", phase="Looking up public ORCID works")
+            stage_started_at = time.perf_counter() if perf_enabled else 0.0
+            try:
+                work_identifiers = orcid_client.fetch_work_identifiers(target_orcid)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("ORCID works lookup failed for %s: %s", target_orcid, exc)
+                orcid_sync_warnings.append("public works lookup and identifier cross-check unavailable")
+            if work_identifiers is not None:
+                pmc_work_pmids, pmc_warnings = client.resolve_pmcids(work_identifiers["pmcid"])
+                doi_work_pmids, doi_warnings = client.search_doi_pmids(work_identifiers["doi"])
+                errors.extend(pmc_warnings + doi_warnings)
+            if perf_enabled:
+                orcid_identifier_seconds = time.perf_counter() - stage_started_at
+
+        _update_disambiguation_job(run_id, status="running", phase="Searching PubMed for the author")
+        aliases: list[Author] = []
+        for citation in citations:
+            if citation.byline_conflict:
+                continue
+            verified = [
+                author for author in citation.authors
+                if target_orcid and normalize_orcid(author.orcid) == target_orcid
+            ]
+            if not verified and citation.pmid in request_state.seed_pmids:
+                verified = [
+                    author for author in citation.authors
+                    if match_author(author, target, target_orcid) == (True, "given")
+                ]
+            if len(verified) == 1:
+                aliases.append(verified[0])
+        pubmed_pmids, search_warnings = client.search_author_pmids(
+            target, target_orcid=target_orcid, aliases=aliases, start_year=window_start, end_year=window_end,
         )
-        if litsense_extra_pmids:
+        errors.extend(search_warnings)
+
+        litsense_pmids = litsense_pmid_pmids | litsense_orcid_pmids
+        orcid_direct_pmids = work_identifiers["pmid"] if work_identifiers is not None else set()
+        non_doi_candidates = litsense_pmids | pubmed_pmids | orcid_direct_pmids | set(pmc_work_pmids)
+        existing_pmids = {citation.pmid for citation in citations}
+        discovered_pmids = sorted((non_doi_candidates | doi_work_pmids) - existing_pmids, key=int)
+        if discovered_pmids:
             _update_disambiguation_job(
                 run_id,
                 status="running",
-                phase=f"Fetching {len(litsense_extra_pmids)} LitSense-only PMID(s) from PubMed and PMC",
+                phase=f"Fetching {len(discovered_pmids)} additional PMIDs from PubMed and PMC",
             )
             stage_started_at = time.perf_counter() if perf_enabled else 0.0
-            logger.info("Fetching %d LitSense-only PMID(s) for verification flow", len(litsense_extra_pmids))
-            litsense_chunks = split_chunks(litsense_extra_pmids)
-            litsense_chunk_count = len(litsense_chunks)
+            discovery_chunks = split_chunks(discovered_pmids)
+            discovery_chunk_count = len(discovery_chunks)
             chunk_citations, chunk_errors = _fetch_citation_chunks_parallel(
-                litsense_chunks,
-                chunk_label="LitSense-only",
+                discovery_chunks,
+                chunk_label="Discovered PMID",
             )
             citations.extend(chunk_citations)
             errors.extend(chunk_errors)
             if perf_enabled:
-                litsense_pubmed_fetch_seconds = time.perf_counter() - stage_started_at
+                discovered_pubmed_fetch_seconds = time.perf_counter() - stage_started_at
+
+        orcid_identifier_matches: dict[str, list[str]] = {}
+        orcid_affiliation_matches: dict[str, dict[str, str]] = {}
+        if work_identifiers is not None:
+            orcid_identifier_matches = orcid_client.match_citations(
+                target_orcid, citations, work_identifiers=work_identifiers,
+            )
+            for citation in citations:
+                if citation.pmid in pmc_work_pmids:
+                    matches = set(orcid_identifier_matches.get(citation.pmid, []))
+                    orcid_identifier_matches[citation.pmid] = sorted(matches | {"pmcid"})
+            # PubMed DOI queries can return incidental hits. Verify the identifier on the fetched record.
+            citations = [
+                citation for citation in citations
+                if citation.pmid in submitted_pmids
+                or citation.pmid in non_doi_candidates
+                or citation.pmid in orcid_identifier_matches
+            ]
 
         _update_disambiguation_job(
             run_id,
@@ -2046,37 +2129,16 @@ def _run_disambiguation_job(
             logger.info("Post-fetch affiliation sanitation updated %d author affiliation value(s)", cleaned_affiliations)
 
         for citation in citations:
-            tags = set(citation.source_tags)
             if citation.pmid in request_state.seed_pmids:
-                tags.add("qvr")
+                citation.source_tags.add("qvr")
             elif citation.pmid in submitted_pmids:
-                tags.add("user")
-            if citation.pmid in litsense_pmid_pmids or citation.pmid in litsense_orcid_pmids:
-                tags.add("litsense")
-            citation.source_tags = tags
-
-        orcid_identifier_matches: dict[str, list[str]] = {}
-        orcid_affiliation_matches: dict[str, dict[str, str]] = {}
-        orcid_sync_warnings: list[str] = []
-        if target_orcid:
-            _update_disambiguation_job(
-                run_id,
-                status="running",
-                phase="Checking ORCiD publication identifiers",
-            )
-            stage_started_at = time.perf_counter() if perf_enabled else 0.0
-            try:
-                orcid_identifier_matches = orcid_client.match_citations(target_orcid, citations)
-                logger.info(
-                    "ORCiD identifier cross-check completed: matched %d/%d citation(s)",
-                    len(orcid_identifier_matches),
-                    len(citations),
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("ORCiD identifier cross-check failed for %s: %s", target_orcid, exc)
-                orcid_sync_warnings.append("identifier cross-check unavailable")
-            if perf_enabled:
-                orcid_identifier_seconds = time.perf_counter() - stage_started_at
+                citation.source_tags.add("user")
+            if citation.pmid in litsense_pmids:
+                citation.source_tags.add("litsense")
+            if citation.pmid in orcid_identifier_matches:
+                citation.source_tags.add("orcid_works")
+            if citation.pmid in pubmed_pmids:
+                citation.source_tags.add("pubmed_search")
 
         _update_disambiguation_job(
             run_id,
@@ -2132,8 +2194,18 @@ def _run_disambiguation_job(
             filter_seconds = time.perf_counter() - stage_started_at
 
         stage_started_at = time.perf_counter() if perf_enabled else 0.0
-        clusters, eligible_matches = build_clusters(disambiguation_citations, target, target_orcid=target_orcid)
-        _, all_matches = build_clusters(citations, target, target_orcid=target_orcid)
+        verified_names = dict.fromkeys(
+            (author.last_name, author.fore_name) for author in aliases
+            if target_orcid and normalize_orcid(author.orcid) == target_orcid
+            and author.last_name and author.fore_name
+        )
+        verified_aliases = tuple(parse_target_name(f"{last}, {fore}") for last, fore in verified_names)
+        clusters, eligible_matches = build_clusters(
+            disambiguation_citations, target, target_orcid=target_orcid, verified_aliases=verified_aliases,
+        )
+        _, all_matches = build_clusters(
+            citations, target, target_orcid=target_orcid, verified_aliases=verified_aliases,
+        )
         if perf_enabled:
             build_clusters_seconds = time.perf_counter() - stage_started_at
 
@@ -2213,10 +2285,10 @@ def _run_disambiguation_job(
         if perf_enabled:
             logger.info(
                 (
-                    "perf disambiguate run_id=%s input_pmids=%d user_chunks=%d litsense_extra_pmids=%d "
-                    "litsense_chunks=%d ncbi_fetch_workers=%d citations=%d eligible_matches=%d all_matches=%d clusters=%d "
+                    "perf disambiguate run_id=%s input_pmids=%d user_chunks=%d discovered_pmids=%d "
+                    "discovery_chunks=%d ncbi_fetch_workers=%d citations=%d eligible_matches=%d all_matches=%d clusters=%d "
                     "user_pubmed_fetch_seconds=%.3f litsense_query_seconds=%.3f "
-                    "litsense_pubmed_fetch_seconds=%.3f sanitize_seconds=%.3f "
+                    "discovered_pubmed_fetch_seconds=%.3f sanitize_seconds=%.3f "
                     "orcid_identifier_seconds=%.3f filter_seconds=%.3f "
                     "build_clusters_seconds=%.3f orcid_affiliation_seconds=%.3f "
                     "render_context_seconds=%.3f save_run_seconds=%.3f total_seconds=%.3f"
@@ -2224,8 +2296,8 @@ def _run_disambiguation_job(
                 run_id,
                 len(request_state.parsed_pmids),
                 user_chunk_count,
-                len(litsense_extra_pmids),
-                litsense_chunk_count,
+                len(discovered_pmids),
+                discovery_chunk_count,
                 NCBI_FETCH_WORKERS,
                 len(citations),
                 len(eligible_matches),
@@ -2233,7 +2305,7 @@ def _run_disambiguation_job(
                 len(clusters),
                 user_pubmed_fetch_seconds,
                 litsense_query_seconds,
-                litsense_pubmed_fetch_seconds,
+                discovered_pubmed_fetch_seconds,
                 sanitize_seconds,
                 orcid_identifier_seconds,
                 filter_seconds,
@@ -2341,7 +2413,7 @@ def _render_analysis_result(
         row.citation.pmid
         for row in analysis.rows
         if row.citation.source_tags
-        and row.citation.source_tags <= {"user", "litsense"}
+        and row.citation.source_tags <= {"user", "litsense", "pubmed_search"}
         and row.citation.pmid not in orcid_pmids
     }
     report_rows.sort(key=lambda row: row["pmid"] not in lower_confidence_pmids)

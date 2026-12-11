@@ -23,8 +23,6 @@ from app.models import Citation
 from app.perf import perf_logging_enabled
 
 DOI_URL_PREFIX = re.compile(r"^https?://(?:dx\.)?doi\.org/", flags=re.IGNORECASE)
-NON_DIGIT = re.compile(r"\D+")
-NON_ALNUM = re.compile(r"[^A-Z0-9]+")
 NON_WORD = re.compile(r"[^a-z0-9]+")
 
 logger = logging.getLogger(__name__)
@@ -75,13 +73,21 @@ class OrcidClient:
     def is_configured(self) -> bool:
         return bool(self.client_id and self.client_secret)
 
-    def match_citations(self, target_orcid: str, citations: list[Citation]) -> dict[str, list[str]]:
+    def match_citations(
+        self,
+        target_orcid: str,
+        citations: list[Citation],
+        *,
+        work_identifiers: dict[str, set[str]] | None = None,
+    ) -> dict[str, list[str]]:
         if not target_orcid.strip():
             return {}
         perf_enabled = perf_logging_enabled()
         started_at = time.perf_counter() if perf_enabled else 0.0
         stage_started_at = time.perf_counter() if perf_enabled else 0.0
-        identifier_index = self.fetch_work_identifiers(target_orcid)
+        identifier_index = (
+            self.fetch_work_identifiers(target_orcid) if work_identifiers is None else work_identifiers
+        )
         fetch_seconds = time.perf_counter() - stage_started_at if perf_enabled else 0.0
         stage_started_at = time.perf_counter() if perf_enabled else 0.0
         matches_by_pmid: dict[str, list[str]] = {}
@@ -260,38 +266,30 @@ class OrcidClient:
         return deduped[:rows]
 
     def fetch_work_identifiers(self, target_orcid: str) -> dict[str, set[str]]:
-        if not self.is_configured:
-            raise RuntimeError("ORCiD API client credentials are not configured")
-
-        token = self._get_access_token()
         url = f"{self.api_base_url}/{target_orcid}/works"
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/json",
-        }
+        headers = self._public_read_headers()
         response = self._request("GET", url, headers=headers)
         response.raise_for_status()
         payload = response.json()
-        if not isinstance(payload, dict):
-            return {"doi": set(), "pmid": set(), "pmcid": set()}
+        if not isinstance(payload, dict) or not isinstance(payload.get("group"), list):
+            raise RuntimeError("Unexpected ORCID public works response")
         return _extract_work_identifiers(payload)
 
     def fetch_affiliation_organizations(self, target_orcid: str) -> list[OrcidOrganization]:
-        if not self.is_configured:
-            raise RuntimeError("ORCiD API client credentials are not configured")
-
-        token = self._get_access_token()
         url = f"{self.api_base_url}/{target_orcid}/activities"
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/json",
-        }
+        headers = self._public_read_headers()
         response = self._request("GET", url, headers=headers)
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, dict):
             return []
         return _extract_affiliation_organizations(payload)
+
+    def _public_read_headers(self) -> dict[str, str]:
+        headers = {"Accept": "application/json"}
+        if self.is_configured:
+            headers["Authorization"] = f"Bearer {self._get_access_token()}"
+        return headers
 
     def _get_access_token(self) -> str:
         now = time.monotonic()
@@ -441,12 +439,15 @@ def _collect_external_ids(external_ids_node: Any, identifiers: dict[str, set[str
     for item in items:
         if not isinstance(item, dict):
             continue
+        relationship = item.get("external-id-relationship")
+        if relationship and str(relationship).strip().lower() != "self":
+            continue
         raw_type = str(item.get("external-id-type", "")).strip().lower()
         raw_value = _external_id_value(item)
 
         if raw_type in {"doi"}:
             normalized = _normalize_doi(raw_value)
-            if normalized:
+            if re.fullmatch(r"10\.\d{4,}/[^\s\"\x00-\x1f]+", normalized):
                 identifiers["doi"].add(normalized)
             continue
 
@@ -813,15 +814,20 @@ def _normalize_doi(value: str) -> str:
 
 
 def _normalize_pmid(value: str) -> str:
-    return NON_DIGIT.sub("", value)
+    match = re.fullmatch(
+        r"(?:(?:https?://(?:pubmed\.ncbi\.nlm\.nih\.gov/|www\.ncbi\.nlm\.nih\.gov/pubmed/))"
+        r"|pmid:\s*)?([1-9][0-9]*)/?",
+        value.strip(),
+        flags=re.IGNORECASE,
+    )
+    return match[1] if match else ""
 
 
 def _normalize_pmcid(value: str) -> str:
-    raw = NON_ALNUM.sub("", value.upper())
-    if not raw:
-        return ""
-    if raw.startswith("PMC"):
-        return raw
-    if raw.isdigit():
-        return f"PMC{raw}"
-    return raw
+    match = re.fullmatch(
+        r"(?:https?://(?:pmc\.ncbi\.nlm\.nih\.gov/|www\.ncbi\.nlm\.nih\.gov/pmc/)articles/)?"
+        r"(?:PMC\s*)?([1-9][0-9]*)/?",
+        value.strip(),
+        flags=re.IGNORECASE,
+    )
+    return f"PMC{match[1]}" if match else ""

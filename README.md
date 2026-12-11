@@ -15,10 +15,12 @@ Precision-first webapp for publication counting from PMID lists with author disa
 - PMID input supports both pasted text and optional `.txt` file upload (one PMID per line).
 - The start page can import a [PI seed JSON file](#pi-seed-json-format) to populate the query.
 - Uses PubMed metadata for citation details and print dates.
+- Discovers publications from public ORCID works by PMID and by resolving DOI and PMCID identifiers to PubMed. The author confirmation page lists ORCID works in the reporting window whose bylines could not be matched.
+- Searches PubMed by ORCID, full name, initials, and up to three verified byline variants. Each search uses the selected year window and returns up to 200 candidate PMIDs. The author confirmation page reports when a search reaches the limit. Publications found only by PubMed search require review unless the byline supplies the investigator’s ORCID.
 - Uses PMC XML as the primary source for author-level metadata (author list, affiliations, co-first/co-senior notes).
 - Falls back to PubMed author/order data only when PMC is unavailable or parsing fails, and marks fallback in output. A matched first, last, or sole author can be counted from the byline without a co-authorship warning.
 - Optional ORCiD cross-checks: publication identifier matches (DOI/PMID/PMCID) and affiliation name matches are shown as badges in review/report tables.
-- QVR citations and ORCiD author or work matches skip citation review when the matched byline positions agree on first and senior authorship and the available metadata supports those roles.
+- QVR citations and ORCID byline matches can skip citation review when the available metadata supports the role. A public ORCID work confirms the publication and still requires review when the byline matches only by initials or has multiple possible authors.
 - Publication-type filtering controls with default exclusions for editorials, comments, letters, news, and other types. **Include preprints** is checked by default on Step 0.
 - Review articles are tracked separately: senior-author reviews are counted separately and excluded from the overall publication total.
 - The copyable summary lists included preprints only when the count is positive. The report table identifies preprints excluded as superseded.
@@ -64,7 +66,7 @@ Use **Paste PMIDs** or upload a PMID text file to add publications. The seed lis
 
 Choose **Clear** to empty the query inputs and restore the default publication filters.
 
-With no submitted PMIDs, ECHIDNA can search LitSense using the investigator’s ORCID. If the ORCID is unknown, supply at least one PMID.
+With no submitted PMIDs, ECHIDNA can discover indexed articles from the investigator’s public ORCID works, LitSense, and PubMed. If the ORCID is unknown, supply at least one PMID. ORCID works without a resolvable PubMed record are outside this report’s coverage.
 
 In Step 1, look for the **QVR** badge next to institutions that match the seed after normalization. Use the badge as a hint when confirming the author’s clusters.
 

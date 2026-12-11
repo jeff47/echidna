@@ -1753,6 +1753,8 @@ def build_clusters(
     citations: list[Citation],
     target: TargetName,
     target_orcid: str = "",
+    *,
+    verified_aliases: tuple[TargetName, ...] = (),
 ) -> tuple[list[Cluster], list[AuthorMatch]]:
     perf_enabled = perf_logging_enabled()
     started_at = time.perf_counter() if perf_enabled else 0.0
@@ -1771,6 +1773,10 @@ def build_clusters(
             author_count += 1
             stage_started_at = time.perf_counter() if perf_enabled else 0.0
             matched, method = match_author(author, target, target_orcid=target_orcid)
+            if not matched and any(
+                match_author(author, alias, target_orcid) == (True, "given") for alias in verified_aliases
+            ):
+                matched, method = True, "given"
             if perf_enabled:
                 match_author_seconds += time.perf_counter() - stage_started_at
             if not matched or method is None:
@@ -2080,16 +2086,23 @@ def analyze_citations(
         reasons: list[str] = []
 
         has_author_orcid = any(m.method == "orcid" for m in selected_mentions)
+        has_work_orcid = bool((orcid_identifier_matches or {}).get(citation.pmid))
+        if "orcid_works" in citation.source_tags:
+            has_work_orcid = (
+                has_work_orcid and len(matched_mentions) == 1 and matched_mentions[0].method == "given"
+            )
         has_definitive_match = has_confident_definitive_match(
             citation,
             {m.position for m in matched_mentions},
-            orcid_confirmed=has_author_orcid or bool((orcid_identifier_matches or {}).get(citation.pmid)),
+            orcid_confirmed=has_author_orcid or has_work_orcid,
         )
         if len(matched_mentions) > 1 and not has_definitive_match:
             reasons.append("multiple matching authors with same/similar name")
 
         if any(m.method == "initials" for m in selected_mentions) and not has_definitive_match:
             reasons.append("matched by initials fallback")
+        if citation.source_tags == {"pubmed_search"} and not has_author_orcid:
+            reasons.append("PubMed search match needs author verification")
 
         first_position = citation.first_author_position
         last_position = citation.last_author_position

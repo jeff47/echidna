@@ -16,7 +16,7 @@ from xml.etree import ElementTree as ET
 import httpx
 
 from app.logic import normalize_orcid, parse_target_name, parse_year
-from app.models import Author, Citation
+from app.models import Author, Citation, TargetName
 from app.perf import perf_logging_enabled
 
 EUTILS_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
@@ -24,6 +24,8 @@ IDCONV_URL = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/"
 LITSENSE_AUTHOR_URL = "https://www.ncbi.nlm.nih.gov/research/litsense-api/api/author/"
 XML_NS_ID = "{http://www.w3.org/XML/1998/namespace}id"
 PMC_XML_FETCH_CHUNK_SIZE = 50
+PUBMED_AUTHOR_SEARCH_LIMIT = 200
+PUBMED_AUTHOR_ALIAS_LIMIT = 3
 
 EQUAL_PATTERNS = (
     "contributed equally",
@@ -231,6 +233,104 @@ class NcbiClient:
             if pmid and pmcid:
                 mapping[str(pmid)] = str(pmcid)
         return mapping
+
+    def resolve_pmcids(self, pmcids: set[str]) -> tuple[dict[str, str], list[str]]:
+        """Return the PMID-to-PMCID mappings that NCBI can resolve."""
+        mappings: dict[str, str] = {}
+        warnings: list[str] = []
+        for chunk in split_chunks(sorted(pmcids), chunk_size=100):
+            params = {"ids": ",".join(chunk), "idtype": "pmcid", "format": "json", "tool": self.tool}
+            if self.email:
+                params["email"] = self.email
+            try:
+                payload = self._request(IDCONV_URL, params=params).json()
+                if not isinstance(payload, dict) or payload.get("status") != "ok":
+                    raise RuntimeError("Unexpected PMC ID Converter response")
+                for entry in _idconv_records(payload):
+                    pmid = str(entry.get("pmid", ""))
+                    pmcid = str(entry.get("pmcid", ""))
+                    if re.fullmatch(r"[1-9][0-9]*", pmid) and pmcid in chunk:
+                        mappings[pmid] = pmcid
+            except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+                logger.warning("ORCID PMCID batch could not be resolved: %s", exc)
+                warnings.append("Some ORCID PMCIDs could not be looked up")
+        return mappings, list(dict.fromkeys(warnings))
+
+    def search_doi_pmids(self, dois: set[str]) -> tuple[set[str], list[str]]:
+        """Find candidate PMIDs for DOI identifiers, for exact verification after fetch."""
+        pmids: set[str] = set()
+        warnings: list[str] = []
+        for chunk in split_chunks(sorted(dois), chunk_size=20):
+            term = " OR ".join(f'"{doi}"[aid]' for doi in chunk)
+            try:
+                found, total = self._pubmed_search(term, limit=PUBMED_AUTHOR_SEARCH_LIMIT)
+                pmids.update(found)
+                if total > len(found):
+                    warnings.append("Some ORCID DOI searches reached the PubMed result limit")
+            except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+                logger.warning("ORCID DOI batch could not be resolved: %s", exc)
+                warnings.append("Some ORCID DOIs could not be looked up in PubMed")
+        return pmids, list(dict.fromkeys(warnings))
+
+    def search_author_pmids(
+        self,
+        target: TargetName,
+        *,
+        target_orcid: str,
+        aliases: list[Author],
+        start_year: int | None,
+        end_year: int | None,
+    ) -> tuple[set[str], list[str]]:
+        terms: dict[str, str] = {}
+        if target_orcid:
+            terms[f'"orcid {target_orcid}"[auid]'] = "ORCID identifier"
+        if target.style == "full":
+            terms[f'"{target.surname} {target.given}"[fau]'] = "full name"
+        terms[f'"{target.surname} {target.initials}"[au]'] = "surname and initials"
+        seen_terms = {term.casefold() for term in terms}
+        alias_count = 0
+        for author in aliases:
+            name = " ".join(re.sub(r'["\\]', " ", f"{author.last_name} {author.fore_name}").split())
+            term = f'"{name}"[fau]'
+            if not author.last_name or not author.fore_name or term.casefold() in seen_terms:
+                continue
+            terms[term] = "verified byline name"
+            seen_terms.add(term.casefold())
+            alias_count += 1
+            if alias_count == PUBMED_AUTHOR_ALIAS_LIMIT:
+                break
+
+        dates = ""
+        if start_year is not None and end_year is not None:
+            dates = f' AND ("{start_year}/01/01"[dp] : "{end_year}/12/31"[dp])'
+        pmids: set[str] = set()
+        warnings: list[str] = []
+        for term, label in terms.items():
+            try:
+                found, total = self._pubmed_search(term + dates, limit=PUBMED_AUTHOR_SEARCH_LIMIT)
+                pmids.update(found)
+                if total > len(found):
+                    warnings.append(f"PubMed {label} search returned {len(found)} of {total} results")
+            except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+                logger.warning("PubMed %s search failed: %s", label, exc)
+                warnings.append(f"PubMed {label} search unavailable")
+        return pmids, list(dict.fromkeys(warnings))
+
+    def _pubmed_search(self, term: str, *, limit: int) -> tuple[set[str], int]:
+        params = {
+            "db": "pubmed", "term": term, "retmode": "json", "retmax": str(limit), "sort": "pub_date",
+        }
+        payload = self._request(f"{EUTILS_BASE}/esearch.fcgi", params=params).json()
+        result = payload.get("esearchresult") if isinstance(payload, dict) else None
+        if (
+            not isinstance(result, dict)
+            or result.get("ERROR")
+            or not isinstance(result.get("idlist"), list)
+            or not str(result.get("count", "")).isdigit()
+        ):
+            raise RuntimeError("Unexpected PubMed search response")
+        pmids = {str(pmid) for pmid in result["idlist"] if re.fullmatch(r"[1-9][0-9]*", str(pmid))}
+        return pmids, int(result["count"])
 
     def _fetch_pmc_xml(self, pmcid: str) -> str:
         return self._fetch_pmc_xml_batch([pmcid])
