@@ -46,7 +46,7 @@ from app.logic import (
     _has_distinctive_institution_overlap,
 )
 from app.auth import verify_password_against_hash
-from app.models import Author, AuthorMatch, Citation, Cluster, ReportRow
+from app.models import Author, AuthorMatch, Citation, Cluster, ReportRow, RoleEvidence
 from app.ncbi import NcbiClient, _normalize_affiliation_text, split_chunks
 from app.orcid import OrcidClient
 from app.perf import perf_logging_enabled
@@ -280,6 +280,31 @@ def _report_author_roles(citation: Citation, matched_positions: set[int]) -> lis
             "role": f"{' and '.join(roles) or 'Middle'} author",
         })
     return authors
+
+
+def _role_evidence_summary(citation: Citation, positions: set[int]) -> str:
+    labels = {
+        "co-first": "Co-first author",
+        "co-senior": "Co-senior author",
+        "equal-note": "Equal contribution note",
+        "equal-flag": "Equal contribution flag",
+        "equal-unclear": "Qualified equal contribution",
+        "corresponding": "Corresponding author",
+        "supervision": "CRediT Supervision",
+    }
+    evidence = []
+    if positions & citation.inferred_co_first_positions:
+        evidence.append("Co-first authorship inferred from equal contribution and byline order")
+    if positions & citation.inferred_co_senior_positions:
+        evidence.append("Co-senior authorship inferred from equal contribution and byline order")
+    if positions & citation.role_review_positions:
+        evidence.append("Unresolved shared authorship")
+    for item in citation.role_evidence:
+        if positions.intersection(item.positions):
+            source = "PubMed" if item.source == "pubmed" else "PMC JATS"
+            group = ", ".join(str(position) for position in item.positions)
+            evidence.append(f"{labels[item.kind]} ({source}, byline {group}) — {item.text}")
+    return "; ".join(evidence)
 
 
 def _year_options() -> list[int]:
@@ -532,6 +557,9 @@ def _with_row_render_fields(
                 if not normalize_publication_type(value).startswith("research support")
             ) or "(unknown)"
         notes = list(row.citation.notes) + list(row.uncertainty_reasons)
+        role_positions = row.matched_positions if row.reviewed_position is not None else (
+            row.review_positions or row.matched_positions
+        )
         if row.citation.article_affiliations:
             notes.append("Article affiliation context: " + "; ".join(row.citation.article_affiliations))
         if row.preprint_superseded_by:
@@ -583,6 +611,8 @@ def _with_row_render_fields(
                 "correction_default_uncertain": counted_mode,
                 "needs_byline_choice": bool(row.review_positions and row.reviewed_position is None),
                 "role_source": row.citation.source_for_roles,
+                "role_evidence": _role_evidence_summary(row.citation, role_positions),
+                "shared_role_review": bool(role_positions & row.citation.role_review_positions),
                 "notes": "; ".join(deduped_notes),
                 "include": row.include,
                 "status_label": (
@@ -739,6 +769,7 @@ def _xlsx_response_for_analysis(*, run: RunState, analysis: AnalysisResult) -> R
             "Date",
             "Authors",
             "Publication Type",
+            "Author role evidence",
             "Counted as",
         ]
     )
@@ -758,6 +789,7 @@ def _xlsx_response_for_analysis(*, run: RunState, analysis: AnalysisResult) -> R
                 row["print_date"],
                 row["authors"],
                 row["publication_types"],
+                row["role_evidence"],
                 row["counted_as_report"],
             ]
         )
@@ -785,7 +817,8 @@ def _xlsx_response_for_analysis(*, run: RunState, analysis: AnalysisResult) -> R
         "G": 14,
         "H": 56,
         "I": 24,
-        "J": 20,
+        "J": 66,
+        "K": 20,
     }
     for col, width in column_widths.items():
         sheet.column_dimensions[col].width = width
@@ -1631,6 +1664,13 @@ def _serialize_citation(citation: Citation) -> dict[str, Any]:
         "update_of_pmids": sorted(citation.update_of_pmids),
         "byline_conflict": citation.byline_conflict,
         "article_affiliations": citation.article_affiliations,
+        "role_evidence": [
+            {"kind": item.kind, "source": item.source, "positions": list(item.positions), "text": item.text}
+            for item in citation.role_evidence
+        ],
+        "inferred_co_first_positions": sorted(citation.inferred_co_first_positions),
+        "inferred_co_senior_positions": sorted(citation.inferred_co_senior_positions),
+        "role_review_positions": sorted(citation.role_review_positions),
     }
 
 
@@ -1654,6 +1694,13 @@ def _deserialize_citation(payload: dict[str, Any]) -> Citation:
         update_of_pmids={str(v) for v in payload.get("update_of_pmids", [])},
         byline_conflict=bool(payload.get("byline_conflict", False)),
         article_affiliations=[str(v) for v in payload.get("article_affiliations", [])],
+        role_evidence=[
+            RoleEvidence(item["kind"], item["source"], tuple(int(v) for v in item["positions"]), str(item["text"]))
+            for item in payload.get("role_evidence", [])
+        ],
+        inferred_co_first_positions={int(v) for v in payload.get("inferred_co_first_positions", [])},
+        inferred_co_senior_positions={int(v) for v in payload.get("inferred_co_senior_positions", [])},
+        role_review_positions={int(v) for v in payload.get("role_review_positions", [])},
     )
 
 

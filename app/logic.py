@@ -2046,9 +2046,12 @@ def has_confident_definitive_match(
     if len(positions) != 1 or not (orcid_confirmed or "qvr" in citation.source_tags):
         return False
 
-    byline_ends = {citation.first_author_position, citation.last_author_position}
-    if citation.byline_conflict or (
-        citation.source_for_roles == "pubmed" and not positions.issubset(byline_ends)
+    known_positions = (
+        {citation.first_author_position, citation.last_author_position}
+        | citation.co_first_positions | citation.co_senior_positions
+    )
+    if citation.byline_conflict or positions & citation.role_review_positions or (
+        citation.source_for_roles == "pubmed" and not positions.issubset(known_positions)
     ):
         return False
 
@@ -2224,17 +2227,18 @@ def analyze_citations(
         first_position = citation.first_author_position
         last_position = citation.last_author_position
         selected_positions = {m.position for m in selected_mentions}
+        first_positions = {first_position} | citation.co_first_positions
+        senior_positions = {last_position} | citation.co_senior_positions
         if citation.byline_conflict:
             reasons.append("PubMed and PMC bylines differ; verify author position and role")
+        elif (review_positions or selected_positions) & citation.role_review_positions:
+            reasons.append("Shared authorship evidence is ambiguous; verify the author role")
         elif (
             citation.source_for_roles == "pubmed"
             and first_position != last_position
-            and not selected_positions.intersection({first_position, last_position})
+            and not selected_positions.intersection(first_positions | senior_positions)
         ):
             reasons.append("PMC missing; co-first/co-senior not detectable")
-
-        first_positions = {first_position} | citation.co_first_positions
-        senior_positions = {last_position} | citation.co_senior_positions
 
         counted_first = bool(first_positions & selected_positions)
         counted_senior = bool(senior_positions & selected_positions)

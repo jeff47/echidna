@@ -338,7 +338,10 @@
                   </td>
                   <td>{{ row.role_source }}</td>
                   <td class="correction-status" data-applied-status="{{ row.status_label }}" aria-live="polite">{{ row.status_label }}</td>
-                  <td>{{ row.notes }}</td>
+                  <td>
+                    {{ row.notes }}
+                    {% if row.role_evidence %}<p>{{ row.role_evidence }}</p>{% endif %}
+                  </td>
                 </tr>
               {% endfor %}
             </tbody>

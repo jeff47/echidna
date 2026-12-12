@@ -17,8 +17,8 @@ Precision-first webapp for publication counting from PMID lists with author disa
 - Uses PubMed metadata for citation details and print dates.
 - Discovers publications from public ORCID works by PMID and by resolving DOI and PMCID identifiers to PubMed. The author confirmation page lists ORCID works in the reporting window whose bylines could not be matched.
 - Searches PubMed by ORCID, full name, initials, and up to three verified byline variants. Each search uses the selected year window and returns up to 200 candidate PMIDs. The author confirmation page reports when a search reaches the limit.
-- Uses PMC XML as the primary source for author-level metadata (author list, affiliations, co-first/co-senior notes).
-- Falls back to PubMed author/order data only when PMC is unavailable or parsing fails, and marks fallback in output. A matched first, last, or sole author can be counted from the byline without a co-authorship warning.
+- Uses PMC XML as the primary source for author-level metadata. Role evidence includes linked author notes, JATS equal-contribution flags, corresponding authorship, and CRediT Supervision.
+- Uses PubMed byline data when PMC is unavailable or its byline cannot be reconciled. PubMed equal-contribution flags can supply evidence even when PMC is unavailable.
 - Optional ORCiD cross-checks: publication identifier matches (DOI/PMID/PMCID) and affiliation name matches are shown as badges in review/report tables.
 - QVR citations and ORCID byline matches can skip citation review when the available metadata supports the role. A public ORCID work confirms the publication and still requires review when the byline matches only by initials or has multiple possible authors.
 - Publication-type filtering controls with default exclusions for editorials, comments, letters, news, and other types. **Include preprints** is checked by default on Step 0.
@@ -136,8 +136,10 @@ python -m pytest
 ## Counting rules
 
 - Overall: selected investigator appears in citation and citation year is within configured range.
-- First: investigator is first author, or is marked co-first in PMC XML.
-- Senior: investigator is last author, or is marked co-senior/joint-supervising in PMC XML.
+- First: investigator is first author or has documented or inferred co-first authorship.
+- Senior: investigator is last author or has documented or inferred co-senior authorship.
+- An author-linked statement of shared first or senior authorship takes precedence. An equal-contribution flag or note can imply a shared role for a contiguous group of two or more authors at one end of the personal byline. The whole byline, middle, overlapping, and conflicting groups go to review.
+- The report and Excel export retain the role evidence and source. Corresponding author and CRediT Supervision labels describe contributions separately from the first and senior counts.
 - First and last positions refer to named individuals in the byline. A sole individual counts as both.
 - If no PMC role data is available, first and senior authorship use the PubMed byline order. Middle-author matches still require review where missing PMC role data could affect the count.
 - When PubMed and PMC disagree on the people or their order, the report keeps the PubMed byline and asks the user to verify the role. Metadata can be carried across only for a uniquely matched author.
@@ -148,4 +150,4 @@ python -m pytest
 ## Current limitations
 
 - The publication workflow is unauthenticated. Admin audit access can be enabled separately with HTTP Basic auth.
-- Co-first/co-senior extraction relies on text heuristics in PMC footnotes and may miss uncommon phrasing.
+- Shared authorship statements in unlinked prose or nonstandard publisher markup can require manual review.

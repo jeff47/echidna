@@ -1004,6 +1004,22 @@ def test_pubmed_only_name_match_requires_author_verification() -> None:
     assert result.rows[0].uncertainty_reasons == ["PubMed search match needs author verification"]
 
 
+def test_structured_pubmed_roles_count_inferred_cofirst_and_review_ambiguity() -> None:
+    authors = [_author(1, "Lee", "Alex", "A", ""), _author(2, "Doe", "Jane", "J", ""),
+               _author(3, "Zhou", "Ada", "A", "")]
+    inferred = _citation("31", 2025, authors, source="pubmed", co_first={1, 2})
+    ambiguous = _citation("32", 2025, authors, source="pubmed")
+    ambiguous.role_review_positions = {2}
+    inferred.source_tags = ambiguous.source_tags = {"qvr"}
+    clusters, matches = build_clusters([inferred, ambiguous], parse_target_name("Jane Doe"))
+
+    result = analyze_citations([inferred, ambiguous], matches, {cluster.cluster_id for cluster in clusters}, 2021, 2026)
+
+    assert result.rows[0].include and result.rows[0].counted_first
+    assert not result.rows[1].include
+    assert result.rows[1].uncertainty_reasons == ["Shared authorship evidence is ambiguous; verify the author role"]
+
+
 @pytest.mark.parametrize(
     ("given", "initials", "expected"),
     [

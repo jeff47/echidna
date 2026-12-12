@@ -116,7 +116,7 @@
     {% set workflow_step = "review" %}
     {% include "_workflow_steps.html" %}
     <div class="header-row"><h1>Review publication matches and author roles</h1><a id="help-link" class="help-icon" href="#help-overlay" aria-label="Open help" title="Help">?</a></div>
-    <p>Role-only checks appear first, followed by identity checks ordered by supporting evidence. Confirm identity before including a paper marked for identity review.</p>
+    <p>Role-only checks appear first, followed by identity checks ordered by supporting evidence. Confirm uncertain identity or shared authorship before including the paper.</p>
 
     <form method="post" action="/finalize">
       <input type="hidden" name="run_id" value="{{ run_id }}">
@@ -150,7 +150,7 @@
             <tbody>
               {% for row in rows %}
                 <tr>
-                  <td><input type="checkbox" name="accepted_row_indices" value="{{ row.idx }}" aria-label="Include PMID {{ row.pmid }}" {% if not row.identity_review %}checked data-role-only{% endif %}></td>
+                  <td><input type="checkbox" name="accepted_row_indices" value="{{ row.idx }}" aria-label="Include PMID {{ row.pmid }}" {% if not row.identity_review and not row.shared_role_review %}checked data-role-only{% endif %}></td>
                   <td>
                     <a href="{{ row.pmid_link }}" target="_blank" rel="noopener">PMID {{ row.pmid }}</a>{% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}{% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}
                     {% if row.pmcid %}<br><a href="{{ row.pmcid_link }}" target="_blank" rel="noopener">{{ row.pmcid }}</a>{% endif %}
@@ -197,6 +197,7 @@
                       <br>
                     {% endif %}
                     {{ row.notes }}
+                    {% if row.role_evidence %}<p>{{ row.role_evidence }}</p>{% endif %}
                   </td>
                 </tr>
               {% endfor %}
@@ -216,7 +217,7 @@
         <p>Use this optional step to make a final inclusion decision for uncertain citations.</p>
         <ul>
           <li>Checked rows will be included in the final report.</li>
-          <li>The header checkbox applies to role-only rows. Confirm identity rows individually and select the byline position where prompted.</li>
+          <li>The header checkbox applies to routine role checks. Confirm ambiguous shared authorship and identity individually, and select the byline position where prompted.</li>
           <li>Use the <strong>Counted As</strong> dropdown to set counted category for included uncertain citations.</li>
           <li>Select <strong>View publication report</strong> to produce the publication report.</li>
         </ul>

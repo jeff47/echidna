@@ -3,6 +3,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
+RoleKind = Literal["co-first", "co-senior", "equal-note", "equal-flag", "equal-unclear", "corresponding", "supervision"]
+
+
+@dataclass(frozen=True, slots=True)
+class RoleEvidence:
+    kind: RoleKind
+    source: Literal["pubmed", "pmc"]
+    positions: tuple[int, ...]
+    text: str
+
 
 @dataclass(slots=True)
 class Author:
@@ -35,6 +45,10 @@ class Citation:
     update_of_pmids: set[str] = field(default_factory=set)
     byline_conflict: bool = False
     article_affiliations: list[str] = field(default_factory=list)
+    role_evidence: list[RoleEvidence] = field(default_factory=list)
+    inferred_co_first_positions: set[int] = field(default_factory=set)
+    inferred_co_senior_positions: set[int] = field(default_factory=set)
+    role_review_positions: set[int] = field(default_factory=set)
 
     @property
     def first_author_position(self) -> int:

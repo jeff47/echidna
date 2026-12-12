@@ -117,6 +117,24 @@ def test_parse_pubmed_author_orcid_from_identifier() -> None:
     assert citations[0].authors[0].orcid == "0000-0002-1825-0097"
     assert citations[0].first_author_position == citations[0].last_author_position == 2
 
+
+def test_pubmed_equal_contribution_respects_personal_byline_positions() -> None:
+    citation, = NcbiClient()._parse_pubmed("""
+        <PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>555</PMID>
+          <Article><AuthorList>
+            <Author EqualContrib="Y"><LastName>Lee</LastName><ForeName>Alex</ForeName></Author>
+            <Author><CollectiveName>Research Group</CollectiveName></Author>
+            <Author EqualContrib="Y"><LastName>Doe</LastName><ForeName>Jane</ForeName></Author>
+            <Author EqualContrib="N"><LastName>Smith</LastName><ForeName>Alex</ForeName></Author>
+          </AuthorList></Article>
+        </MedlineCitation></PubmedArticle></PubmedArticleSet>
+    """)
+
+    assert citation.co_first_positions == citation.inferred_co_first_positions == {1, 3}
+    assert citation.co_senior_positions == citation.role_review_positions == set()
+    assert citation.role_evidence[0].source == "pubmed"
+    assert citation.role_evidence[0].text == 'EqualContrib="Y"'
+
 def test_parse_pubmed_title_with_embedded_tags() -> None:
     xml = """
     <PubmedArticleSet>

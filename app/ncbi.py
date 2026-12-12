@@ -16,7 +16,7 @@ from xml.etree import ElementTree as ET
 import httpx
 
 from app.logic import normalize_orcid, parse_target_name, parse_year
-from app.models import Author, Citation, TargetName
+from app.models import Author, Citation, RoleEvidence, TargetName
 from app.perf import perf_logging_enabled
 
 EUTILS_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
@@ -33,9 +33,8 @@ EQUAL_PATTERNS = (
     "equal contributions",
     "equally contributed",
     "contributed in equal measure",
-    "co-first",
-    "co first",
 )
+FIRST_PATTERNS = ("co-first", "co first", "joint first author", "share first authorship", "shared first authorship")
 SENIOR_PATTERNS = (
     "co-senior",
     "co senior",
@@ -47,12 +46,10 @@ SENIOR_PATTERNS = (
     "co last authorship",
     "share senior authorship",
     "shared senior authorship",
-    "jointly supervised",
-    "joint supervision",
-    "jointly led",
-    "jointly directed",
-    "senior author",
-    "supervised the work",
+    "joint senior author",
+    "joint last author",
+    "share last authorship",
+    "shared last authorship",
 )
 AFFILIATION_HINT_PATTERNS = (
     "department",
@@ -165,17 +162,17 @@ class NcbiClient:
                 pmc_doi = _extract_pmc_article_doi(pmc_xml)
                 if pmc_doi and not citation.doi:
                     citation.doi = pmc_doi
-                co_first, co_senior, pmc_authors, pmc_count = self._extract_pmc_enrichment(pmc_xml)
+                pmc_authors, evidence = self._extract_pmc_enrichment(pmc_xml)
                 if perf_enabled:
                     pmc_parse_seconds += time.perf_counter() - stage_started_at
-                _reconcile_bylines(citation, pmc_authors, co_first, co_senior)
+                _reconcile_bylines(citation, pmc_authors, evidence)
                 pmc_fetch_successes += 1
                 logger.debug(
                     "PMID %s parsed from PMC: co_first=%s, co_senior=%s, pmc_authors=%d, role_source=%s",
                     citation.pmid,
                     sorted(citation.co_first_positions),
                     sorted(citation.co_senior_positions),
-                    pmc_count,
+                    len(pmc_authors),
                     citation.source_for_roles,
                 )
             except Exception as exc:  # noqa: BLE001
@@ -515,30 +512,37 @@ class NcbiClient:
             doi = _extract_pubmed_article_doi(article)
             update_in_pmids, update_of_pmids = _extract_pubmed_update_relationships(article)
 
-            citations.append(
-                Citation(
-                    pmid=pmid,
-                    pmcid=None,
-                    title=title,
-                    journal=journal,
-                    print_year=parse_year(pub_date),
-                    print_date=pub_date,
-                    authors=authors,
-                    article_affiliations=article_affiliations,
-                    publication_types=_find_publication_types(article),
-                    source_for_roles="pubmed",
-                    doi=doi or None,
-                    update_in_pmids=update_in_pmids,
-                    update_of_pmids=update_of_pmids,
-                )
+            citation = Citation(
+                pmid=pmid,
+                pmcid=None,
+                title=title,
+                journal=journal,
+                print_year=parse_year(pub_date),
+                print_date=pub_date,
+                authors=authors,
+                article_affiliations=article_affiliations,
+                publication_types=_find_publication_types(article),
+                source_for_roles="pubmed",
+                doi=doi or None,
+                update_in_pmids=update_in_pmids,
+                update_of_pmids=update_of_pmids,
             )
+            equal_positions = tuple(
+                index
+                for index, author in enumerate(article.findall(".//Article/AuthorList/Author"), start=1)
+                if author.get("EqualContrib", "").upper() == "Y" and author.find("CollectiveName") is None
+            )
+            if equal_positions:
+                citation.role_evidence.append(RoleEvidence("equal-flag", "pubmed", equal_positions, 'EqualContrib="Y"'))
+                _resolve_shared_roles(citation)
+            citations.append(citation)
 
         return citations
 
     def _extract_pmc_enrichment(
         self,
         xml_text: str,
-    ) -> tuple[set[int], set[int], list[Author], int]:
+    ) -> tuple[list[Author], list[RoleEvidence]]:
         root = ET.fromstring(xml_text)
         article_meta = root.find(".//front/article-meta")
         contribs = root.findall(".//front/article-meta/contrib-group/contrib[@contrib-type='author']")
@@ -548,19 +552,11 @@ class NcbiClient:
         aff_by_id, aff_by_label = _extract_pmc_affiliation_maps(aff_context)
         note_by_id = _extract_pmc_note_text_by_id(root)
 
-        fn_text = _extract_pmc_contrib_note_text(root)
-
-        explicit_senior_ids: set[str] = set()
-        equal_note_ids: set[str] = set()
-        note_ids = set(fn_text.keys())
-        for note_id, text in fn_text.items():
-            if _contains_any_phrase(text, SENIOR_PATTERNS):
-                explicit_senior_ids.add(note_id)
-            elif _contains_any_phrase(text, EQUAL_PATTERNS):
-                equal_note_ids.add(note_id)
-
+        notes = _extract_pmc_role_notes(root)
         note_positions: dict[str, set[int]] = {}
         authors: list[Author] = []
+        evidence: list[RoleEvidence] = []
+        equal_positions: list[int] = []
 
         for idx, contrib in enumerate(contribs, start=1):
             last_name = _find_text(contrib, ".//name/surname") or _find_text(contrib, ".//surname")
@@ -576,10 +572,23 @@ class NcbiClient:
             for xref in contrib.findall(".//xref"):
                 ref_type = (xref.attrib.get("ref-type") or "").strip().lower()
                 for rid in _split_reference_ids(xref.attrib.get("rid", "")):
-                    if ref_type in {"fn", "corresp"} or rid in note_ids:
+                    if rid in notes:
                         ref_ids.add(rid)
+                    if ref_type == "corresp" and (rid not in notes or not notes[rid][1]):
+                        evidence.append(RoleEvidence("corresponding", "pmc", (idx,), f'Correspondence reference {rid}'))
             for rid in ref_ids:
                 note_positions.setdefault(rid, set()).add(idx)
+
+            if contrib.get("equal-contrib", "").lower() == "yes":
+                equal_positions.append(idx)
+            if contrib.get("corresp", "").lower() == "yes":
+                evidence.append(RoleEvidence("corresponding", "pmc", (idx,), 'corresp="yes"'))
+            for role in contrib.findall("./role"):
+                text = _clean_text("".join(role.itertext())) or role.get("vocab-term") or ""
+                if _is_credit_supervision(role):
+                    evidence.append(RoleEvidence("supervision", "pmc", (idx,), text or "Supervision"))
+                else:
+                    evidence.extend(_linked_role_evidence(text, False, (idx,)))
 
             affiliation_blocks = _extract_contrib_affiliation_blocks(
                 contrib,
@@ -599,31 +608,13 @@ class NcbiClient:
                 )
             )
 
-        author_count = len(contribs)
-        personal_order = {author.position: index for index, author in enumerate(authors, start=1)}
-        co_first_positions: set[int] = set()
-        co_senior_positions: set[int] = set()
-        for note_id in explicit_senior_ids:
-            co_senior_positions.update(note_positions.get(note_id, set()))
+        if equal_positions:
+            evidence.append(RoleEvidence("equal-flag", "pmc", tuple(equal_positions), 'equal-contrib="yes"'))
+        for note_id, positions in sorted(note_positions.items()):
+            text, corresponding = notes[note_id]
+            evidence.extend(_linked_role_evidence(text, corresponding, tuple(sorted(positions))))
 
-        for note_id in equal_note_ids:
-            positions = sorted(note_positions.get(note_id, set()))
-            if not positions:
-                continue
-            group_order = [personal_order[position] for position in positions]
-            is_prefix = _is_prefix_positions(group_order)
-            is_suffix = _is_suffix_positions(group_order, len(authors))
-            # Precision-first: if note marks all authors (both prefix and suffix),
-            # skip inference rather than forcing first/senior.
-            if is_prefix and is_suffix:
-                continue
-            if is_prefix:
-                co_first_positions.update(positions)
-                continue
-            if is_suffix:
-                co_senior_positions.update(positions)
-
-        return co_first_positions, co_senior_positions, authors, author_count
+        return authors, evidence
 
 
 def _find_text(node: ET.Element, path: str) -> str:
@@ -892,37 +883,98 @@ def _extract_pmc_note_text_by_id(root: ET.Element) -> dict[str, str]:
     return by_id
 
 
-def _extract_pmc_contrib_note_text(root: ET.Element) -> dict[str, str]:
-    by_id: dict[str, str] = {}
-    paths = (
+def _extract_pmc_role_notes(root: ET.Element) -> dict[str, tuple[str, bool]]:
+    notes: dict[str, tuple[str, bool]] = {}
+    for path in (
         ".//front/article-meta/author-notes/fn",
         ".//fn-group/fn",
         ".//front/article-meta/author-notes/corresp",
         ".//corresp-group/corresp",
-    )
-    for path in paths:
+    ):
         for node in root.findall(path):
-            node_id = (node.attrib.get("id") or node.attrib.get(XML_NS_ID) or "").strip()
-            if not node_id:
-                continue
-            text = " ".join("".join(node.itertext()).split()).lower()
-            if text:
-                by_id[node_id] = text
-    return by_id
+            note_id = (node.get("id") or node.get(XML_NS_ID) or "").strip()
+            if note_id:
+                notes[note_id] = (_clean_text("".join(node.itertext())), node.tag == "corresp")
+    return notes
 
 
-def _is_prefix_positions(positions: list[int]) -> bool:
-    if not positions:
-        return False
-    return positions == list(range(1, positions[-1] + 1))
+def _linked_role_evidence(text: str, corresponding: bool, positions: tuple[int, ...]) -> list[RoleEvidence]:
+    evidence: list[RoleEvidence] = []
+    if corresponding:
+        evidence.append(RoleEvidence("corresponding", "pmc", positions, text or "Linked correspondence note"))
+    first = _contains_any_phrase(text, FIRST_PATTERNS)
+    senior = _contains_any_phrase(text, SENIOR_PATTERNS)
+    if first:
+        evidence.append(RoleEvidence("co-first", "pmc", positions, text))
+    if senior:
+        evidence.append(RoleEvidence("co-senior", "pmc", positions, text))
+    if not (first or senior) and _contains_any_phrase(text, EQUAL_PATTERNS):
+        # Equality qualified by a particular activity supplies no byline role.
+        qualified = re.search(
+            r"\b(?:equally|equal contributions?|equal measure)\s+(?:to|in|for|on)\s+"
+            r"(?!(?:(?:this|the)\s+)?(?:work|study|article|paper|manuscript)\b)",
+            _normalize_phrase(text),
+        )
+        evidence.append(RoleEvidence("equal-unclear" if qualified else "equal-note", "pmc", positions, text))
+    return evidence
 
 
-def _is_suffix_positions(positions: list[int], author_count: int) -> bool:
-    if not positions or author_count <= 0:
-        return False
-    return positions == list(range(positions[0], author_count + 1))
+def _is_credit_supervision(role: ET.Element) -> bool:
+    # JATS 1.1 uses content-type. JATS 1.2+ can identify the term and its vocabulary directly.
+    attrs = {name: value.strip().lower() for name, value in role.attrib.items()}
+    uri = attrs.get("vocab-term-identifier", "").rstrip("/")
+    if uri.removeprefix("https://").removeprefix("http://") == "credit.niso.org/contributor-roles/supervision":
+        return True
+    vocabulary = " ".join(attrs.get(key, "") for key in ("vocab", "vocab-identifier", "content-type"))
+    term = attrs.get("vocab-term") or _clean_text("".join(role.itertext())).lower()
+    return bool(re.search(r"\bcredit\b", vocabulary)) and term == "supervision"
 
 
+def _resolve_shared_roles(citation: Citation) -> None:
+    byline = [author.position for author in citation.authors]
+    first = {position for item in citation.role_evidence if item.kind == "co-first" for position in item.positions}
+    senior = {position for item in citation.role_evidence if item.kind == "co-senior" for position in item.positions}
+    explicit = first | senior
+    review = first & senior
+    groups = {
+        frozenset(item.positions) for item in citation.role_evidence
+        if item.kind == "equal-note" and not set(item.positions) <= explicit
+    }
+    # A flat flag does not distinguish groups. Author-linked notes and explicit statements
+    # can explain all its flagged positions without creating a new group.
+    linked = explicit.union(*groups)
+    flat_groups = {
+        frozenset(item.positions) for item in citation.role_evidence
+        if item.kind == "equal-flag" and not set(item.positions) <= linked
+    }
+    unclear = {
+        position for item in citation.role_evidence if item.kind == "equal-unclear" for position in item.positions
+    }
+    if len(flat_groups) > 1:
+        unclear.update(set().union(*flat_groups))
+    groups.update(flat_groups)
+    review.update(unclear - explicit)
+    inferred_first: set[int] = set()
+    inferred_senior: set[int] = set()
+    for group in groups:
+        size = len(group)
+        if (
+            size < 2 or size == len(byline) or group & (explicit | unclear)
+            or any(group & other for other in groups if group != other)
+        ):
+            review.update(group - explicit)
+        elif group == set(byline[:size]):
+            inferred_first.update(group)
+        elif group == set(byline[-size:]):
+            inferred_senior.update(group)
+        else:
+            review.update(group)
+
+    citation.inferred_co_first_positions = inferred_first
+    citation.inferred_co_senior_positions = inferred_senior
+    citation.role_review_positions = review
+    citation.co_first_positions = (first - review) | inferred_first
+    citation.co_senior_positions = (senior - review) | inferred_senior
 
 
 def _extract_pmc_contrib_orcid(contrib: ET.Element) -> str:
@@ -1063,7 +1115,7 @@ def _clean_text(value: str) -> str:
 
 
 def _reconcile_bylines(
-    citation: Citation, pmc_authors: list[Author], co_first: set[int], co_senior: set[int]
+    citation: Citation, pmc_authors: list[Author], evidence: list[RoleEvidence]
 ) -> None:
     pubmed_authors = citation.authors
     if not pmc_authors:
@@ -1091,8 +1143,11 @@ def _reconcile_bylines(
             return
         positions = {pmc.position: pubmed_position for pubmed_position, pmc in matches.items()}
 
-    citation.co_first_positions = {positions[pos] for pos in co_first if pos in positions}
-    citation.co_senior_positions = {positions[pos] for pos in co_senior if pos in positions}
+    citation.role_evidence.extend(
+        replace(item, positions=tuple(positions[pos] for pos in item.positions))
+        for item in evidence
+    )
+    _resolve_shared_roles(citation)
     citation.source_for_roles = "pmc"
     citation.notes.append("Author metadata sourced from PMC")
 
@@ -1268,7 +1323,7 @@ def _looks_like_affiliation_text(value: str) -> bool:
     lowered = value.lower()
     if _contains_any_phrase(lowered, EQUAL_PATTERNS):
         return False
-    if _contains_any_phrase(lowered, SENIOR_PATTERNS):
+    if _contains_any_phrase(lowered, FIRST_PATTERNS + SENIOR_PATTERNS):
         return False
     return any(pattern in lowered for pattern in AFFILIATION_HINT_PATTERNS)
 

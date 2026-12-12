@@ -38,8 +38,9 @@ from app.main import (
     _version_label,
     _with_row_render_fields,
     _xlsx_download_filename,
+    _xlsx_response_for_analysis,
 )
-from app.models import Author, AuthorMatch, Citation, Cluster, ReportRow
+from app.models import Author, AuthorMatch, Citation, Cluster, ReportRow, RoleEvidence
 from app.usage import record_usage_run
 
 
@@ -121,6 +122,34 @@ def test_citation_serialization_preserves_byline_conflict() -> None:
     assert _deserialize_citation(payload).byline_conflict
     del payload["byline_conflict"]
     assert not _deserialize_citation(payload).byline_conflict
+
+
+def test_role_evidence_round_trips_and_is_visible_in_report_rows() -> None:
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    citation = _citation("555")
+    citation.inferred_co_first_positions = {1, 2}
+    citation.role_evidence = [
+        RoleEvidence("equal-flag", "pubmed", (1, 2), 'EqualContrib="Y"'),
+        RoleEvidence("corresponding", "pmc", (2,), 'corresp="yes"'),
+        RoleEvidence("supervision", "pmc", (2,), "Supervision"),
+    ]
+    restored = _deserialize_citation(_serialize_citation(citation))
+    assert restored.role_evidence == citation.role_evidence
+    assert restored.inferred_co_first_positions == {1, 2}
+
+    analysis = AnalysisResult([ReportRow(restored, True, True, False, matched_positions={2})], [])
+    evidence = str(_with_row_render_fields(analysis)[0]["role_evidence"])
+    assert "Co-first authorship inferred" in evidence
+    assert 'PubMed, byline 1, 2) — EqualContrib="Y"' in evidence
+    assert "Corresponding author (PMC JATS" in evidence
+    assert "CRediT Supervision (PMC JATS" in evidence
+    response = _xlsx_response_for_analysis(run=_run_state("James Rice", None, None), analysis=analysis)
+    sheet = load_workbook(BytesIO(response.body)).active
+    assert sheet is not None
+    assert sheet["J1"].value == "Author role evidence"
+    assert sheet["J2"].value == evidence
 
 
 def test_deserialize_author_backfills_affiliation_blocks_from_legacy_affiliation() -> None:
