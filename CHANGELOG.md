@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tightened author matching and added evidence-ordered review with explicit byline choices for same-paper namesakes. PubMed article affiliations are kept as context.
 - Added publication discovery from public ORCID work identifiers and date-bounded PubMed author searches. The author confirmation page identifies ORCID works with unmatched bylines.
 - Fixed full-name parsing for short surnames such as Lu and Ng.
 - Reconciled PubMed and PMC bylines by author, preserved matching metadata, and flagged conflicting bylines for role review. First and last positions use named individuals when the byline includes a group.

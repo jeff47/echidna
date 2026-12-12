@@ -34,6 +34,7 @@ class Citation:
     update_in_pmids: set[str] = field(default_factory=set)
     update_of_pmids: set[str] = field(default_factory=set)
     byline_conflict: bool = False
+    article_affiliations: list[str] = field(default_factory=list)
 
     @property
     def first_author_position(self) -> int:
@@ -60,6 +61,7 @@ class AuthorMatch:
     method: Literal["orcid", "given", "initials"]
     author: Author
     cluster_id: str
+    verified_alias: bool = False
 
 
 @dataclass(slots=True)
@@ -85,3 +87,9 @@ class ReportRow:
     forced_include: bool = False
     matched_positions: set[int] = field(default_factory=set)
     preprint_superseded_by: list[str] = field(default_factory=list)
+    identity_review: bool = False
+    review_positions: set[int] = field(default_factory=set)
+    reviewed_position: int | None = None
+    identity_evidence: list[str] = field(default_factory=list)
+    identity_evidence_pmids: list[str] = field(default_factory=list)
+    identity_support: int = 0

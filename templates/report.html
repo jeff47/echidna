@@ -241,6 +241,9 @@
       {% for pmid in accepted_uncertain_pmids %}
         <input type="hidden" name="accepted_uncertain_pmids" value="{{ pmid }}">
       {% endfor %}
+      {% for entry in author_position_entries %}
+        <input type="hidden" name="author_position_entries" value="{{ entry }}">
+      {% endfor %}
 
       <div class="action-row">
         <button type="submit">Apply corrections</button>
@@ -319,7 +322,10 @@
                     {% endif %}
                   </td>
                   <td>
-                    <select name="correction_entries" aria-label="Count PMID {{ row.pmid }} as">
+                    {% if row.needs_byline_choice %}
+                      Choose the author on the review page
+                    {% else %}
+                      <select name="correction_entries" aria-label="Count PMID {{ row.pmid }} as">
                       <option value="{{ row.pmid }}::exclude" {% if row.correction_default == 'exclude' %}selected{% endif %}>exclude</option>
                       <option value="{{ row.pmid }}::coauthor" {% if row.correction_default == 'coauthor' %}selected{% endif %}>coauthor</option>
                       <option value="{{ row.pmid }}::first_senior_author" {% if row.correction_default == 'first_senior_author' %}selected{% endif %}>1st/Sr author</option>
@@ -327,7 +333,8 @@
                       <option value="{{ row.pmid }}::first_senior_preprint" {% if row.correction_default == 'first_senior_preprint' %}selected{% endif %}>1st/Sr preprint</option>
                       <option value="{{ row.pmid }}::coauthor_review" {% if row.correction_default == 'coauthor_review' %}selected{% endif %}>coauthor review</option>
                       <option value="{{ row.pmid }}::first_senior_review" {% if row.correction_default == 'first_senior_review' %}selected{% endif %}>1st/Sr review</option>
-                    </select>
+                      </select>
+                    {% endif %}
                   </td>
                   <td>{{ row.role_source }}</td>
                   <td class="correction-status" data-applied-status="{{ row.status_label }}" aria-live="polite">{{ row.status_label }}</td>

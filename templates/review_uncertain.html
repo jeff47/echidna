@@ -115,8 +115,8 @@
   <div class="card">
     {% set workflow_step = "review" %}
     {% include "_workflow_steps.html" %}
-    <div class="header-row"><h1>Review author roles</h1><a id="help-link" class="help-icon" href="#help-overlay" aria-label="Open help" title="Help">?</a></div>
-    <p>Check how these publications should count. Change the author role or clear the checkbox to exclude a publication.</p>
+    <div class="header-row"><h1>Review publication matches and author roles</h1><a id="help-link" class="help-icon" href="#help-overlay" aria-label="Open help" title="Help">?</a></div>
+    <p>Role-only checks appear first, followed by identity checks ordered by supporting evidence. Confirm identity before including a paper marked for identity review.</p>
 
     <form method="post" action="/finalize">
       <input type="hidden" name="run_id" value="{{ run_id }}">
@@ -136,7 +136,7 @@
         <table class="publication-table">
             <thead>
               <tr>
-                <th><input type="checkbox" id="include-all-uncertain" checked aria-label="Include all uncertain citations"></th>
+                <th><input type="checkbox" id="include-all-uncertain" checked aria-label="Include all role-only citations"></th>
                 <th>PMID / PMCID</th>
                 <th>Title</th>
                 <th>Journal</th>
@@ -144,13 +144,13 @@
                 <th>Authors</th>
                 <th>Counted As</th>
                 <th>Source</th>
-                <th>Notes</th>
+                <th>Evidence and notes</th>
               </tr>
             </thead>
             <tbody>
               {% for row in rows %}
                 <tr>
-                  <td><input type="checkbox" name="accepted_row_indices" value="{{ row.idx }}" aria-label="Include PMID {{ row.pmid }}" checked></td>
+                  <td><input type="checkbox" name="accepted_row_indices" value="{{ row.idx }}" aria-label="Include PMID {{ row.pmid }}" {% if not row.identity_review %}checked data-role-only{% endif %}></td>
                   <td>
                     <a href="{{ row.pmid_link }}" target="_blank" rel="noopener">PMID {{ row.pmid }}</a>{% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}{% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}
                     {% if row.pmcid %}<br><a href="{{ row.pmcid_link }}" target="_blank" rel="noopener">{{ row.pmcid }}</a>{% endif %}
@@ -158,20 +158,46 @@
                   <td>{{ row.title }}</td>
                   <td>{{ row.journal }}</td>
                   <td>{{ row.print_date }}</td>
-                  <td>{{ row.authors_html|safe }}</td>
+                  <td>
+                    {{ row.authors_html|safe }}
+                    {% if row.position_choices %}
+                      <label>Investigator on the byline
+                        <select name="author_position_entries">
+                          <option value="">Choose an author</option>
+                          {% for author in row.position_choices %}
+                            <option value="{{ row.pmid }}::{{ author.position }}">#{{ author.position }} {{ author.name }}{% if author.affiliation %} · {{ author.affiliation }}{% endif %}{% if author.orcid %} · {{ author.orcid }}{% endif %}</option>
+                          {% endfor %}
+                        </select>
+                      </label>
+                    {% endif %}
+                  </td>
                   <td>
                     <select name="correction_entries" aria-label="Count PMID {{ row.pmid }} as">
-                      <option value="{{ row.pmid }}::exclude" {% if row.correction_default_uncertain == 'exclude' %}selected{% endif %}>exclude</option>
-                      <option value="{{ row.pmid }}::coauthor" {% if row.correction_default_uncertain == 'coauthor' %}selected{% endif %}>coauthor</option>
-                      <option value="{{ row.pmid }}::first_senior_author" {% if row.correction_default_uncertain == 'first_senior_author' %}selected{% endif %}>1st/Sr author</option>
-                      <option value="{{ row.pmid }}::coauthor_preprint" {% if row.correction_default_uncertain == 'coauthor_preprint' %}selected{% endif %}>coauthor preprint</option>
-                      <option value="{{ row.pmid }}::first_senior_preprint" {% if row.correction_default_uncertain == 'first_senior_preprint' %}selected{% endif %}>1st/Sr preprint</option>
-                      <option value="{{ row.pmid }}::coauthor_review" {% if row.correction_default_uncertain == 'coauthor_review' %}selected{% endif %}>coauthor review</option>
-                      <option value="{{ row.pmid }}::first_senior_review" {% if row.correction_default_uncertain == 'first_senior_review' %}selected{% endif %}>1st/Sr review</option>
+                      {% if row.position_choices %}<option value="{{ row.pmid }}::byline" selected>Use selected byline role</option>{% endif %}
+                      <option value="{{ row.pmid }}::exclude" {% if not row.position_choices and row.correction_default_uncertain == 'exclude' %}selected{% endif %}>exclude</option>
+                      <option value="{{ row.pmid }}::coauthor" {% if not row.position_choices and row.correction_default_uncertain == 'coauthor' %}selected{% endif %}>coauthor</option>
+                      <option value="{{ row.pmid }}::first_senior_author" {% if not row.position_choices and row.correction_default_uncertain == 'first_senior_author' %}selected{% endif %}>1st/Sr author</option>
+                      <option value="{{ row.pmid }}::coauthor_preprint" {% if not row.position_choices and row.correction_default_uncertain == 'coauthor_preprint' %}selected{% endif %}>coauthor preprint</option>
+                      <option value="{{ row.pmid }}::first_senior_preprint" {% if not row.position_choices and row.correction_default_uncertain == 'first_senior_preprint' %}selected{% endif %}>1st/Sr preprint</option>
+                      <option value="{{ row.pmid }}::coauthor_review" {% if not row.position_choices and row.correction_default_uncertain == 'coauthor_review' %}selected{% endif %}>coauthor review</option>
+                      <option value="{{ row.pmid }}::first_senior_review" {% if not row.position_choices and row.correction_default_uncertain == 'first_senior_review' %}selected{% endif %}>1st/Sr review</option>
                     </select>
                   </td>
                   <td>{{ row.role_source }}</td>
-                  <td>{{ row.notes }}</td>
+                  <td>
+                    {% if row.identity_review %}<strong>Identity review</strong><br>{% endif %}
+                    {% if row.identity_evidence %}
+                      <ul>{% for item in row.identity_evidence %}<li>{{ item }}</li>{% endfor %}</ul>
+                    {% endif %}
+                    {% if row.identity_evidence_pmids %}
+                      Supporting papers
+                      {% for pmid in row.identity_evidence_pmids %}
+                        <a href="https://pubmed.ncbi.nlm.nih.gov/{{ pmid }}/" target="_blank" rel="noopener">{{ pmid }}</a>
+                      {% endfor %}
+                      <br>
+                    {% endif %}
+                    {{ row.notes }}
+                  </td>
                 </tr>
               {% endfor %}
             </tbody>
@@ -184,13 +210,13 @@
     <div id="help-overlay" class="help-overlay" hidden>
       <div class="help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title">
         <div class="help-dialog-header">
-          <h2 id="help-title">Help: Review author roles</h2>
+          <h2 id="help-title">Help: Review publication matches and author roles</h2>
           <button type="button" id="help-close" class="help-close" aria-label="Close help">&times;</button>
         </div>
         <p>Use this optional step to make a final inclusion decision for uncertain citations.</p>
         <ul>
           <li>Checked rows will be included in the final report.</li>
-          <li>Use the header checkbox to include/exclude all uncertain rows at once.</li>
+          <li>The header checkbox applies to role-only rows. Confirm identity rows individually and select the byline position where prompted.</li>
           <li>Use the <strong>Counted As</strong> dropdown to set counted category for included uncertain citations.</li>
           <li>Select <strong>View publication report</strong> to produce the publication report.</li>
         </ul>
@@ -249,15 +275,16 @@
   });
 
   const includeAllUncertain = document.getElementById("include-all-uncertain");
-  const uncertainCheckboxes = Array.from(document.querySelectorAll('input[name="accepted_row_indices"]'));
+  const uncertainCheckboxes = Array.from(document.querySelectorAll('input[data-role-only]'));
   if (includeAllUncertain) {
+    includeAllUncertain.disabled = uncertainCheckboxes.length === 0;
+    includeAllUncertain.checked = uncertainCheckboxes.length > 0;
     includeAllUncertain.addEventListener("change", () => {
       for (const checkbox of uncertainCheckboxes) {
         checkbox.checked = includeAllUncertain.checked;
       }
     });
     for (const checkbox of uncertainCheckboxes) {
-      checkbox.checked = true;
       checkbox.addEventListener("change", () => {
         includeAllUncertain.checked = uncertainCheckboxes.every((item) => item.checked);
       });

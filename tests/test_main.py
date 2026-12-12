@@ -1503,6 +1503,67 @@ def _run_state(author_name: str, start_year: int | None, end_year: int | None) -
     )
 
 
+def test_review_orders_role_checks_first_and_requires_explicit_byline_choice(monkeypatch: pytest.MonkeyPatch) -> None:
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    from app import main as main_module
+
+    run = _run_state("Jeffrey Rice", 2020, 2026)
+    namesake = _citation("101", year=2025)
+    namesake.source_tags = {"qvr"}
+    namesake.authors[1].fore_name = "Jeffrey"
+    namesake.authors.append(Author(3, "Doe", "Jane", "J", "Inst C"))
+    role_only = _citation("202", year=2022)
+    role_only.source_for_roles = "pubmed"
+    role_only.authors = [
+        Author(1, "Lee", "Alex", "A", "Inst A"),
+        namesake.authors[1],
+        Author(3, "Doe", "Jane", "J", "Inst C"),
+    ]
+    run.citations = [namesake, role_only]
+    run.matches = [
+        AuthorMatch("101", 1, "given", namesake.authors[0], "selected"),
+        AuthorMatch("101", 2, "given", namesake.authors[1], "other"),
+        AuthorMatch("202", 2, "given", role_only.authors[1], "selected"),
+    ]
+    monkeypatch.setattr(main_module, "_load_run", lambda run_id: run)
+    client = TestClient(fastapi_app)
+    form = {"run_id": "a" * 32, "selected_cluster_ids": "selected"}
+
+    review = client.post("/citation-select", data=form)
+    assert review.status_code == 200
+    assert review.text.index("Include PMID 202") < review.text.index("Include PMID 101")
+    assert 'value="101::2"' in review.text
+    assert 'aria-label="Include PMID 101" checked' not in review.text
+
+    unresolved = client.post("/finalize", data={**form, "accepted_row_indices": "0"})
+    assert unresolved.status_code == 200
+    assert "0 total, 0 1st/Sr author" in unresolved.text
+
+    resolved = client.post(
+        "/finalize", data={**form, "accepted_row_indices": "0", "author_position_entries": "101::2"},
+    )
+    assert resolved.status_code == 200
+    assert "1 total, 0 1st/Sr author" in resolved.text
+    assert 'name="author_position_entries" value="101::2"' in resolved.text
+
+    corrected = client.post(
+        "/report-correct", data={**form, "accepted_uncertain_pmids": "101", "author_position_entries": "101::2"},
+    )
+    assert corrected.status_code == 200
+    assert "1 total, 0 1st/Sr author" in corrected.text
+
+    exported = client.post(
+        "/report-correct",
+        data={**form, "accepted_uncertain_pmids": "101", "author_position_entries": "101::2", "download": "xlsx"},
+    )
+    assert exported.status_code == 200
+    sheet = load_workbook(BytesIO(exported.content))["Publications"]
+    categories = {row[0]: row[-1] for row in sheet.iter_rows(min_row=2, values_only=True)}
+    assert categories["PMID 101"] == "coauthor"
+
+
 def test_xlsx_download_filename_uses_surname_plus_initials_for_full_name() -> None:
     run = _run_state("Jeffrey S Rice", 2021, 2026)
     assert _xlsx_download_filename(run) == "ricejs_publications_2021_2026.xlsx"

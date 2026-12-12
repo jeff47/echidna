@@ -511,6 +511,7 @@ class NcbiClient:
 
             pub_date = _find_pub_date(article)
             authors = _find_authors(article)
+            article_affiliations = _pubmed_article_affiliations(article, authors)
             doi = _extract_pubmed_article_doi(article)
             update_in_pmids, update_of_pmids = _extract_pubmed_update_relationships(article)
 
@@ -523,6 +524,7 @@ class NcbiClient:
                     print_year=parse_year(pub_date),
                     print_date=pub_date,
                     authors=authors,
+                    article_affiliations=article_affiliations,
                     publication_types=_find_publication_types(article),
                     source_for_roles="pubmed",
                     doi=doi or None,
@@ -685,33 +687,17 @@ def _find_authors(article: ET.Element) -> list[Author]:
                 orcid=_extract_pubmed_author_orcid(author),
             )
         )
-    # Legacy PubMed records may expose one shared affiliation either at article-level or
-    # in one author's AffiliationInfo without explicit links for the remaining authors.
-    # If exactly one unique affiliation block is present for the citation, apply it to
-    # missing authors.
-    author_level_affiliations = {
-        block
-        for author in authors
-        for block in _author_affiliation_blocks(author)
-    }
-    article_affiliations = {
-        block
-        for block in _normalize_affiliation_blocks(
-            [
-                "".join(node.itertext())
-                for node in article.findall(".//Article/Affiliation")
-            ]
-        )
-    }
-    shared_affiliations = author_level_affiliations | article_affiliations
-    if len(shared_affiliations) == 1:
-        only_affiliation = [next(iter(shared_affiliations))]
-        for parsed_author in authors:
-            if not _author_has_affiliation(parsed_author):
-                _set_author_affiliations(parsed_author, only_affiliation)
     return authors
 
 
+def _pubmed_article_affiliations(article: ET.Element, authors: list[Author]) -> list[str]:
+    context = _normalize_affiliation_blocks(
+        "".join(node.itertext()) for node in article.findall(".//Article/Affiliation")
+    )
+    linked = {block for author in authors for block in _author_affiliation_blocks(author)}
+    if len(linked) == 1 and any(not _author_has_affiliation(author) for author in authors):
+        return _dedupe_preserve_order(context + sorted(linked))
+    return context
 
 
 def _extract_pubmed_author_orcid(author: ET.Element) -> str:
@@ -1070,12 +1056,6 @@ def _author_affiliation_blocks(author: Author) -> list[str]:
 
 def _author_has_affiliation(author: Author) -> bool:
     return bool(_author_affiliation_blocks(author))
-
-
-def _set_author_affiliations(author: Author, blocks: Iterable[str]) -> None:
-    normalized_blocks = _normalize_affiliation_blocks(blocks)
-    author.affiliation_blocks = normalized_blocks
-    author.affiliation = "; ".join(normalized_blocks)
 
 
 def _clean_text(value: str) -> str:

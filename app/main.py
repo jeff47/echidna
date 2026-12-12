@@ -46,7 +46,7 @@ from app.logic import (
     _has_distinctive_institution_overlap,
 )
 from app.auth import verify_password_against_hash
-from app.models import Author, AuthorMatch, Citation, Cluster
+from app.models import Author, AuthorMatch, Citation, Cluster, ReportRow
 from app.ncbi import NcbiClient, _normalize_affiliation_text, split_chunks
 from app.orcid import OrcidClient
 from app.perf import perf_logging_enabled
@@ -532,6 +532,8 @@ def _with_row_render_fields(
                 if not normalize_publication_type(value).startswith("research support")
             ) or "(unknown)"
         notes = list(row.citation.notes) + list(row.uncertainty_reasons)
+        if row.citation.article_affiliations:
+            notes.append("Article affiliation context: " + "; ".join(row.citation.article_affiliations))
         if row.preprint_superseded_by:
             notes.append(
                 "Preprint skipped: superseded by peer-reviewed PMID(s): "
@@ -579,6 +581,7 @@ def _with_row_render_fields(
                 "counted_as_report": counted_as_report,
                 "correction_default": _default_correction_mode(row),
                 "correction_default_uncertain": counted_mode,
+                "needs_byline_choice": bool(row.review_positions and row.reviewed_position is None),
                 "role_source": row.citation.source_for_roles,
                 "notes": "; ".join(deduped_notes),
                 "include": row.include,
@@ -619,17 +622,36 @@ def _apply_uncertain_selection_and_corrections(
     analysis: AnalysisResult,
     accepted_row_indices: set[int],
     correction_entries: list[str],
+    author_position_entries: list[str] | None = None,
 ) -> None:
     corrections_by_pmid = _parse_correction_entries(correction_entries)
+    positions_by_pmid = _parse_correction_entries(author_position_entries or [])
     for idx in analysis.uncertain_indices:
         row = analysis.rows[idx]
-        row.include = idx in accepted_row_indices
+        has_position = _apply_reviewed_position(row, positions_by_pmid.get(row.citation.pmid))
+        row.include = idx in accepted_row_indices and has_position
         if not row.include:
             continue
         mode = corrections_by_pmid.get(row.citation.pmid)
-        if not mode:
+        if not mode or mode == "byline":
             continue
         _apply_correction_mode(row, mode)
+
+
+def _apply_reviewed_position(row: ReportRow, raw_position: str | None) -> bool:
+    if not row.review_positions:
+        return True
+    position = next((position for position in row.review_positions if str(position) == raw_position), None)
+    if position is None:
+        return False
+
+    citation = row.citation
+    row.reviewed_position = position
+    row.matched_positions = {position}
+    row.counted_first = position in ({citation.first_author_position} | citation.co_first_positions)
+    row.counted_senior = position in ({citation.last_author_position} | citation.co_senior_positions)
+    row.counted_review_senior = row.is_review and row.counted_senior
+    return True
 
 
 def _rebuild_analysis_with_overrides(
@@ -641,6 +663,7 @@ def _rebuild_analysis_with_overrides(
     pmid_filter_enabled: int,
     accepted_uncertain_pmids: set[str],
     correction_entries: list[str],
+    author_position_entries: list[str] | None = None,
 ) -> tuple[AnalysisResult, list[AuthorMatch]]:
     filtered_matches = _filter_matches_for_analysis(
         run=run,
@@ -658,14 +681,19 @@ def _rebuild_analysis_with_overrides(
         forced_include_pmids=selected_excluded_pmids,
         excluded_pmids=run.excluded_pmids,
         orcid_identifier_matches=run.orcid_identifier_matches,
+        identity_matches=run.matches,
     )
 
+    positions_by_pmid = _parse_correction_entries(author_position_entries or [])
     for row in analysis.rows:
         if row.uncertainty_reasons:
-            row.include = row.citation.pmid in accepted_uncertain_pmids
+            has_position = _apply_reviewed_position(row, positions_by_pmid.get(row.citation.pmid))
+            row.include = has_position and row.citation.pmid in accepted_uncertain_pmids
 
     corrections_by_pmid = _parse_correction_entries(correction_entries)
     for row in analysis.rows:
+        if row.review_positions and row.reviewed_position is None:
+            continue
         mode = corrections_by_pmid.get(row.citation.pmid)
         if not mode or mode == _default_correction_mode(row):
             continue
@@ -898,11 +926,13 @@ def _build_citation_selection_rows(
         has_work_orcid = bool((orcid_identifier_matches or {}).get(pmid))
         if "orcid_works" in citation.source_tags:
             has_work_orcid = has_work_orcid and len(all_positions) == 1 and all_methods == {"given"}
-        if not has_confident_definitive_match(
+        definitive_match = has_confident_definitive_match(
             citation,
             all_positions,
             orcid_confirmed="orcid" in all_methods or has_work_orcid,
-        ):
+        )
+        needs_affiliation_review = not definitive_match and has_no_affiliation
+        if not definitive_match:
             if has_no_affiliation:
                 review_reasons.append("No affiliation listed for matched author")
             if has_multiple_matches:
@@ -925,6 +955,8 @@ def _build_citation_selection_rows(
                 "authors_html": _to_author_list_html(citation_by_pmid[pmid], set(row_positions)),
                 "source_badges": _citation_source_badges(citation_by_pmid[pmid]),
                 "notes": "; ".join(sorted(row_notes)),
+                "article_affiliations": citation.article_affiliations,
+                "needs_affiliation_review": needs_affiliation_review,
                 "needs_review": bool(review_reasons),
                 "review_reason": "; ".join(review_reasons),
                 "in_window": bool(citation_in_window(citation_by_pmid[pmid], start_year, end_year)),
@@ -1598,6 +1630,7 @@ def _serialize_citation(citation: Citation) -> dict[str, Any]:
         "update_in_pmids": sorted(citation.update_in_pmids),
         "update_of_pmids": sorted(citation.update_of_pmids),
         "byline_conflict": citation.byline_conflict,
+        "article_affiliations": citation.article_affiliations,
     }
 
 
@@ -1620,6 +1653,7 @@ def _deserialize_citation(payload: dict[str, Any]) -> Citation:
         update_in_pmids={str(v) for v in payload.get("update_in_pmids", [])},
         update_of_pmids={str(v) for v in payload.get("update_of_pmids", [])},
         byline_conflict=bool(payload.get("byline_conflict", False)),
+        article_affiliations=[str(v) for v in payload.get("article_affiliations", [])],
     )
 
 
@@ -1650,6 +1684,7 @@ def _serialize_match(match: AuthorMatch) -> dict[str, Any]:
         "method": match.method,
         "author": _serialize_author(match.author),
         "cluster_id": match.cluster_id,
+        "verified_alias": match.verified_alias,
     }
 
 
@@ -1660,6 +1695,7 @@ def _deserialize_match(payload: dict[str, Any]) -> AuthorMatch:
         method=str(payload.get("method", "initials")),  # type: ignore[arg-type]
         author=_deserialize_author(payload.get("author", {})),
         cluster_id=str(payload.get("cluster_id", "")),
+        verified_alias=bool(payload.get("verified_alias", False)),
     )
 
 
@@ -2365,7 +2401,40 @@ def _render_analysis_result(
                 orcid_sync_error=run.orcid_sync_error,
             ),
         )
-        uncertain_rows = [row_data[i] for i in analysis.uncertain_indices]
+        target = parse_target_name(run.author_name)
+        review_order = sorted(
+            analysis.uncertain_indices,
+            key=lambda index: (
+                analysis.rows[index].identity_review,
+                -analysis.rows[index].identity_support,
+            ),
+        )
+        uncertain_rows = []
+        for index in review_order:
+            row = analysis.rows[index]
+            evidence = list(row.identity_evidence)
+            for author in row.citation.authors:
+                author_orcid = normalize_orcid(author.orcid)
+                if (
+                    run.target_orcid and author_orcid and author_orcid != run.target_orcid
+                    and match_author(author, target)[0]
+                ):
+                    evidence.append(f"Byline position {author.position} has a different ORCID ({author_orcid})")
+            uncertain_rows.append({
+                **row_data[index],
+                "identity_review": row.identity_review,
+                "identity_evidence": evidence,
+                "identity_evidence_pmids": row.identity_evidence_pmids,
+                "position_choices": [
+                    {
+                        "position": author.position,
+                        "name": f"{author.fore_name or author.initials} {author.last_name}".strip(),
+                        "affiliation": author.affiliation,
+                        "orcid": author.orcid,
+                    }
+                    for author in row.citation.authors if author.position in row.review_positions
+                ],
+            })
         return templates.TemplateResponse(
             request,
             "review_uncertain.html",
@@ -2460,6 +2529,10 @@ def _render_analysis_result(
             "selected_excluded_pmids": sorted(selected_excluded_pmids),
             "pmid_filter_enabled": pmid_filter_enabled,
             "accepted_uncertain_pmids": accepted_uncertain_pmids,
+            "author_position_entries": [
+                f"{row.citation.pmid}::{row.reviewed_position}"
+                for row in analysis.rows if row.reviewed_position is not None
+            ],
         },
     )
 
@@ -3060,26 +3133,23 @@ def citation_select(
         orcid_affiliation_matches=run.orcid_affiliation_matches,
         target_orcid=run.target_orcid,
     )
-    needs_review = any(bool(row["needs_review"]) for row in citation_selection_rows)
-    logger.info(
-        "Citation-selection gate: run_id=%s, selected_clusters=%d, matched_citations=%d, needs_review=%s",
-        run_id,
-        len(selected),
-        len(citation_selection_rows),
-        needs_review,
+    analysis = analyze_citations(
+        citations=run.citations,
+        matches=selected_matches,
+        selected_cluster_ids=selected,
+        start_year=run.start_year,
+        end_year=run.end_year,
+        forced_include_pmids=forced_excluded_pmids,
+        excluded_pmids=run.excluded_pmids,
+        orcid_identifier_matches=run.orcid_identifier_matches,
+        identity_matches=run.matches,
     )
-
-    if not needs_review:
-        analysis = analyze_citations(
-            citations=run.citations,
-            matches=selected_matches,
-            selected_cluster_ids=selected,
-            start_year=run.start_year,
-            end_year=run.end_year,
-            forced_include_pmids=forced_excluded_pmids,
-            excluded_pmids=run.excluded_pmids,
-            orcid_identifier_matches=run.orcid_identifier_matches,
-        )
+    review_pmids = {analysis.rows[index].citation.pmid for index in analysis.uncertain_indices}
+    selection_only_rows = [
+        row for row in citation_selection_rows
+        if str(row["pmid"]) not in review_pmids and row["needs_affiliation_review"]
+    ]
+    if not selection_only_rows:
         out_of_window_rows = _build_out_of_window_rows(
             citations=run.citations,
             matches=selected_matches,
@@ -3117,13 +3187,10 @@ def citation_select(
             "year_window_label": _year_window_label(run.start_year, run.end_year),
             "selected_cluster_ids": sorted(selected),
             "selected_excluded_pmids": sorted(forced_excluded_pmids),
-            "citation_selection_rows": [row for row in citation_selection_rows if bool(row["needs_review"])],
+            "citation_selection_rows": selection_only_rows,
             "auto_included_pmids": sorted(
-                {
-                    str(row["pmid"])
-                    for row in citation_selection_rows
-                    if not bool(row["needs_review"])
-                }
+                {str(row["pmid"]) for row in citation_selection_rows}
+                - {str(row["pmid"]) for row in selection_only_rows}
             ),
         },
     )
@@ -3166,6 +3233,7 @@ def analyze(
         forced_include_pmids=forced_excluded_pmids,
         excluded_pmids=run.excluded_pmids,
         orcid_identifier_matches=run.orcid_identifier_matches,
+        identity_matches=run.matches,
     )
     out_of_window_rows = _build_out_of_window_rows(
         citations=run.citations,
@@ -3202,6 +3270,7 @@ def finalize(
     pmid_filter_enabled: int = Form(default=0),
     accepted_row_indices: list[int] = Form(default=[]),
     correction_entries: list[str] = Form(default=[]),
+    author_position_entries: list[str] = Form(default=[]),
 ) -> HTMLResponse:
     run = _load_run(run_id)
     selected = set(selected_cluster_ids)
@@ -3236,12 +3305,14 @@ def finalize(
         forced_include_pmids=forced_excluded_pmids,
         excluded_pmids=run.excluded_pmids,
         orcid_identifier_matches=run.orcid_identifier_matches,
+        identity_matches=run.matches,
     )
 
     _apply_uncertain_selection_and_corrections(
         analysis=analysis,
         accepted_row_indices=accepted,
         correction_entries=correction_entries,
+        author_position_entries=author_position_entries,
     )
     out_of_window_rows = _build_out_of_window_rows(
         citations=run.citations,
@@ -3279,6 +3350,7 @@ def report_correct(
     pmid_filter_enabled: int = Form(default=0),
     accepted_uncertain_pmids: list[str] = Form(default=[]),
     correction_entries: list[str] = Form(default=[]),
+    author_position_entries: list[str] = Form(default=[]),
     download: str | None = Form(default=None),
 ) -> Response:
     run = _load_run(run_id)
@@ -3303,6 +3375,7 @@ def report_correct(
         pmid_filter_enabled=pmid_filter_enabled,
         accepted_uncertain_pmids=accepted_uncertain_set,
         correction_entries=correction_entries,
+        author_position_entries=author_position_entries,
     )
     if (download or "").strip().lower() == "xlsx":
         return _xlsx_response_for_analysis(run=run, analysis=analysis)

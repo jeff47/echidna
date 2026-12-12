@@ -16,7 +16,7 @@ Precision-first webapp for publication counting from PMID lists with author disa
 - The start page can import a [PI seed JSON file](#pi-seed-json-format) to populate the query.
 - Uses PubMed metadata for citation details and print dates.
 - Discovers publications from public ORCID works by PMID and by resolving DOI and PMCID identifiers to PubMed. The author confirmation page lists ORCID works in the reporting window whose bylines could not be matched.
-- Searches PubMed by ORCID, full name, initials, and up to three verified byline variants. Each search uses the selected year window and returns up to 200 candidate PMIDs. The author confirmation page reports when a search reaches the limit. Publications found only by PubMed search require review unless the byline supplies the investigator’s ORCID.
+- Searches PubMed by ORCID, full name, initials, and up to three verified byline variants. Each search uses the selected year window and returns up to 200 candidate PMIDs. The author confirmation page reports when a search reaches the limit.
 - Uses PMC XML as the primary source for author-level metadata (author list, affiliations, co-first/co-senior notes).
 - Falls back to PubMed author/order data only when PMC is unavailable or parsing fails, and marks fallback in output. A matched first, last, or sole author can be counted from the byline without a co-authorship warning.
 - Optional ORCiD cross-checks: publication identifier matches (DOI/PMID/PMCID) and affiliation name matches are shown as badges in review/report tables.
@@ -141,6 +141,9 @@ python -m pytest
 - First and last positions refer to named individuals in the byline. A sole individual counts as both.
 - If no PMC role data is available, first and senior authorship use the PubMed byline order. Middle-author matches still require review where missing PMC role data could affect the count.
 - When PubMed and PMC disagree on the people or their order, the report keeps the PubMed byline and asks the user to verify the role. Metadata can be carried across only for a uniquely matched author.
+- Conflicting middle names or initials prevent name-based attribution. A paper with multiple plausible byline positions requires a specific author choice. Article-level PubMed affiliations are shown as context and contribute no evidence about an individual author.
+- A PubMed-only match can skip identity review when it has the investigator’s byline ORCID, or when one compatible name has an author-linked affiliation seen on verified papers within three years and at least two coauthors each recur on at least two verified papers. Any unresolved roles still go to review.
+- The review page shows role-only checks first, then identity checks ordered by the available evidence. Identity checks start unchecked and can show recurring coauthors, dated affiliations, verified name variants, and conflicting ORCIDs.
 
 ## Current limitations
 

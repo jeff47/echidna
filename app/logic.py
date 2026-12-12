@@ -986,7 +986,8 @@ def match_author(
     if not _surname_matches(author.last_name, target.surname):
         return False, None
 
-    author_given = normalize_text(author.fore_name)
+    author_given = _normalized_name_tokens(author.fore_name.split())
+    target_given = target.given.split()
     author_initials = normalize_token(author.initials).lower() or extract_initials(author.fore_name)
 
     if target.style == "initials":
@@ -995,20 +996,29 @@ def match_author(
                 return True, "initials"
         return False, None
 
-    if author_given and target.given:
+    if author_given and target_given:
         # Compare normalized first tokens to tolerate punctuation in user input.
-        author_first = author_given.split(" ")[0]
-        target_first = target.given.split(" ")[0]
-        author_first_token = normalize_token(author_first)
-        target_first_token = normalize_token(target_first)
-        if author_first_token and author_first_token == target_first_token:
+        author_first_token = author_given[0]
+        target_first_token = target_given[0]
+        if author_first_token == target_first_token:
+            if any(
+                left != right and (min(len(left), len(right)) > 1 or left[0] != right[0])
+                for left, right in zip(author_given[1:], target_given[1:])
+            ):
+                return False, None
+            if len(target_given) > 1 and author_initials and not (
+                author_initials.startswith(target.initials) or target.initials.startswith(author_initials)
+            ):
+                return False, None
             return True, "given"
         # Precision-first: if a full given name is present and does not match,
         # do not fall back to initials (prevents Jeffrey vs James merges).
         if len(author_first_token) > 1:
             return False, None
 
-    if author_initials and target.initials and author_initials.startswith(target.initials[:1]):
+    if author_initials and target.initials and (
+        author_initials.startswith(target.initials) or target.initials.startswith(author_initials)
+    ):
         return True, "initials"
 
     return False, None
@@ -1773,9 +1783,10 @@ def build_clusters(
             author_count += 1
             stage_started_at = time.perf_counter() if perf_enabled else 0.0
             matched, method = match_author(author, target, target_orcid=target_orcid)
-            if not matched and any(
+            verified_alias = not matched and any(
                 match_author(author, alias, target_orcid) == (True, "given") for alias in verified_aliases
-            ):
+            )
+            if verified_alias:
                 matched, method = True, "given"
             if perf_enabled:
                 match_author_seconds += time.perf_counter() - stage_started_at
@@ -1793,7 +1804,10 @@ def build_clusters(
                 )
                 if perf_enabled:
                     fingerprint_seconds += time.perf_counter() - stage_started_at
-                cluster_id = f"{normalize_token(author.last_name)}|{extract_initials(author.fore_name)}|{aff_key}"
+                name_key = ".".join(_normalized_name_tokens(author.fore_name.split())) or normalize_token(author.initials)
+                if author_orcid:
+                    name_key = f"{name_key}:{author_orcid}"
+                cluster_id = f"{normalize_token(author.last_name)}|{name_key}|{aff_key}"
                 if aff_key == "no-affiliation":
                     # Keep no-affiliation candidates independent so users can include/exclude per citation.
                     cluster_id = f"{cluster_id}|pmid:{citation.pmid}"
@@ -1805,6 +1819,7 @@ def build_clusters(
                     method=method,
                     author=author,
                     cluster_id=cluster_id,
+                    verified_alias=verified_alias,
                 )
             )
 
@@ -2028,7 +2043,7 @@ def has_confident_definitive_match(
     citation: Citation, positions: set[int], *, orcid_confirmed: bool
 ) -> bool:
     """Check whether definitive citation evidence supports a consistent author-role count."""
-    if not positions or not (orcid_confirmed or "qvr" in citation.source_tags):
+    if len(positions) != 1 or not (orcid_confirmed or "qvr" in citation.source_tags):
         return False
 
     byline_ends = {citation.first_author_position, citation.last_author_position}
@@ -2037,10 +2052,91 @@ def has_confident_definitive_match(
     ):
         return False
 
-    first_positions = {citation.first_author_position} | citation.co_first_positions
-    senior_positions = {citation.last_author_position} | citation.co_senior_positions
-    roles = {(position in first_positions, position in senior_positions) for position in positions}
-    return len(roles) == 1
+    return True
+
+
+def _coauthor_key(author: Author) -> str:
+    orcid = normalize_orcid(author.orcid)
+    if orcid:
+        return f"orcid:{orcid}"
+    given = _normalized_name_tokens(author.fore_name.split())
+    if given and len(given[0]) > 1 and author.last_name:
+        return f"{normalize_token(author.last_name)}, {' '.join(given)}"
+    return ""
+
+
+def _author_fingerprint(author: Author) -> str:
+    return affiliation_blocks_fingerprint(_author_record_affiliation_blocks(author))
+
+
+@dataclass(slots=True)
+class _VerifiedBylines:
+    coauthor_pmids: dict[str, set[str]]
+    institution_years: dict[str, set[tuple[str, int]]]
+
+    @classmethod
+    def from_citations(
+        cls,
+        citations: list[Citation],
+        by_pmid: dict[str, list[AuthorMatch]],
+        orcid_works: dict[str, list[str]],
+    ) -> _VerifiedBylines:
+        coauthor_pmids: dict[str, set[str]] = defaultdict(set)
+        institution_years: dict[str, set[tuple[str, int]]] = defaultdict(set)
+        seen_dois: set[str] = set()
+        for citation in citations:
+            matches = by_pmid.get(citation.pmid, [])
+            if citation.byline_conflict or len(matches) != 1 or is_preprint_article(citation):
+                continue
+            match = matches[0]
+            if match.method != "orcid" and not (
+                match.method == "given" and ("qvr" in citation.source_tags or orcid_works.get(citation.pmid))
+            ):
+                continue
+            doi = _normalize_doi_for_match(citation.doi)
+            if doi:
+                if doi in seen_dois:
+                    continue
+                seen_dois.add(doi)
+            for author in citation.authors:
+                if author.position != match.position and (key := _coauthor_key(author)):
+                    coauthor_pmids[key].add(citation.pmid)
+            affiliation = _author_fingerprint(match.author)
+            if affiliation != "no-affiliation" and citation.print_year is not None:
+                for institution in affiliation.split("|"):
+                    institution_years[institution].add((citation.pmid, citation.print_year))
+        return cls(coauthor_pmids, institution_years)
+
+    def evidence(self, citation: Citation, match: AuthorMatch) -> tuple[int, bool, list[str], set[str]]:
+        evidence: list[str] = []
+        supporting_pmids: set[str] = set()
+        recurring: dict[str, str] = {}
+        for author in citation.authors:
+            if author.position == match.position:
+                continue
+            key = _coauthor_key(author)
+            observed = self.coauthor_pmids.get(key, set()) - {citation.pmid}
+            if len(observed) >= 2:
+                recurring[key] = f"{author.fore_name} {author.last_name}".strip()
+                supporting_pmids.update(observed)
+        if recurring:
+            evidence.append("Recurring coauthors on verified papers: " + ", ".join(list(recurring.values())[:4]))
+
+        nearby_papers = {
+            (pmid, year)
+            for institution in _author_fingerprint(match.author).split("|")
+            for pmid, year in self.institution_years.get(institution, ())
+            if pmid != citation.pmid and citation.print_year is not None and abs(year - citation.print_year) <= 3
+        }
+        if nearby_papers:
+            years = ", ".join(map(str, sorted({year for _, year in nearby_papers})))
+            evidence.append(f"Author affiliation seen on verified papers in {years}: {match.author.affiliation}")
+            supporting_pmids.update(pmid for pmid, _ in nearby_papers)
+        if match.verified_alias:
+            evidence.append("Name variant verified by the investigator’s byline ORCID")
+        supported = len(recurring) >= 2 and bool(nearby_papers)
+        rank = min(len(recurring), 2) + bool(nearby_papers) + match.verified_alias
+        return rank, supported, evidence, supporting_pmids
 
 
 def analyze_citations(
@@ -2052,6 +2148,8 @@ def analyze_citations(
     forced_include_pmids: set[str] | None = None,
     excluded_pmids: set[str] | None = None,
     orcid_identifier_matches: dict[str, list[str]] | None = None,
+    *,
+    identity_matches: list[AuthorMatch] | None = None,
 ) -> AnalysisResult:
     perf_enabled = perf_logging_enabled()
     started_at = time.perf_counter() if perf_enabled else 0.0
@@ -2063,6 +2161,13 @@ def analyze_citations(
     by_pmid: dict[str, list[AuthorMatch]] = defaultdict(list)
     for match in matches:
         by_pmid[match.pmid].append(match)
+    identity_by_pmid = by_pmid
+    if identity_matches is not None:
+        identity_by_pmid = defaultdict(list)
+        for match in identity_matches:
+            identity_by_pmid[match.pmid].append(match)
+    orcid_works = orcid_identifier_matches or {}
+    verified_bylines = _VerifiedBylines.from_citations(citations, identity_by_pmid, orcid_works)
 
     rows: list[ReportRow] = []
     uncertain_indices: list[int] = []
@@ -2075,8 +2180,9 @@ def analyze_citations(
         if not citation_in_window(citation, start_year, end_year) and not force_included:
             continue
 
-        matched_mentions = by_pmid.get(citation.pmid, [])
-        selected_mentions = [m for m in matched_mentions if m.cluster_id in selected_cluster_ids]
+        eligible_mentions = by_pmid.get(citation.pmid, [])
+        matched_mentions = identity_by_pmid.get(citation.pmid, [])
+        selected_mentions = [m for m in eligible_mentions if m.cluster_id in selected_cluster_ids]
         if not selected_mentions and not force_included:
             continue
         # Forced-excluded citations can be explicitly restored at step 1.
@@ -2086,7 +2192,8 @@ def analyze_citations(
         reasons: list[str] = []
 
         has_author_orcid = any(m.method == "orcid" for m in selected_mentions)
-        has_work_orcid = bool((orcid_identifier_matches or {}).get(citation.pmid))
+        work_from_orcid = bool(orcid_works.get(citation.pmid))
+        has_work_orcid = work_from_orcid
         if "orcid_works" in citation.source_tags:
             has_work_orcid = (
                 has_work_orcid and len(matched_mentions) == 1 and matched_mentions[0].method == "given"
@@ -2096,13 +2203,23 @@ def analyze_citations(
             {m.position for m in matched_mentions},
             orcid_confirmed=has_author_orcid or has_work_orcid,
         )
-        if len(matched_mentions) > 1 and not has_definitive_match:
+        positions = {match.position for match in matched_mentions}
+        review_positions = positions if len(positions) > 1 else set()
+        if review_positions:
             reasons.append("multiple matching authors with same/similar name")
 
         if any(m.method == "initials" for m in selected_mentions) and not has_definitive_match:
             reasons.append("matched by initials fallback")
-        if citation.source_tags == {"pubmed_search"} and not has_author_orcid:
+        evidence_by_position = {
+            match.position: verified_bylines.evidence(citation, match)
+            for match in (matched_mentions if review_positions else selected_mentions)
+        }
+        supported = any(item[1] for item in evidence_by_position.values())
+        if citation.source_tags == {"pubmed_search"} and not (
+            has_author_orcid or (supported and not reasons and not citation.byline_conflict)
+        ):
             reasons.append("PubMed search match needs author verification")
+        identity_review = bool(reasons) or citation.byline_conflict
 
         first_position = citation.first_author_position
         last_position = citation.last_author_position
@@ -2140,6 +2257,19 @@ def analyze_citations(
             forced_include=force_included,
             matched_positions=set(selected_positions),
             preprint_superseded_by=superseded_by,
+            identity_review=identity_review,
+            review_positions=review_positions,
+            identity_support=(
+                6 * has_author_orcid + 3 * ("qvr" in citation.source_tags or work_from_orcid)
+                + max((item[0] for item in evidence_by_position.values()), default=0)
+            ),
+            identity_evidence=[
+                f"Byline position {position}: {message}" if review_positions else message
+                for position, (_, _, evidence, _) in evidence_by_position.items() for message in evidence
+            ],
+            identity_evidence_pmids=sorted({
+                pmid for _, _, _, pmids in evidence_by_position.values() for pmid in pmids
+            }, key=_pmid_sort_key)[:4],
         )
         rows.append(row)
         if reasons:

@@ -182,7 +182,10 @@
                   <td>{{ row.authors_html|safe }}</td>
                   <td>{{ row.publication_types }}</td>
                   <td>{{ row.cluster_labels }}</td>
-                  <td>{{ row.affiliations }}</td>
+                  <td>
+                    {{ row.affiliations }}
+                    {% if row.article_affiliations %}<br>Article context: {{ row.article_affiliations|join('; ') }}{% endif %}
+                  </td>
                   <td>{% if row.in_window %}yes{% else %}no{% endif %}</td>
                   <td>{{ row.source_for_roles }}</td>
                   <td>{% if row.in_window %}{{ row.review_reason }}{% else %}Outside {{ year_window_label }} window{% endif %}</td>

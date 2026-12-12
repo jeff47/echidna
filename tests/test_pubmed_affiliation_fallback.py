@@ -1,9 +1,9 @@
 from xml.etree import ElementTree as ET
 
-from app.ncbi import _find_authors, _normalize_affiliation_text
+from app.ncbi import _find_authors, _normalize_affiliation_text, _pubmed_article_affiliations
 
 
-def test_single_article_affiliation_applied_to_all_missing_authors() -> None:
+def test_single_article_affiliation_is_context_only() -> None:
     article = ET.fromstring(
         """
         <PubmedArticle>
@@ -29,10 +29,8 @@ def test_single_article_affiliation_applied_to_all_missing_authors() -> None:
     authors = _find_authors(article)
 
     assert len(authors) == 2
-    assert authors[0].affiliation == "Department of Immunology, Example Institute"
-    assert authors[1].affiliation == "Department of Immunology, Example Institute"
-    assert authors[0].affiliation_blocks == ["Department of Immunology, Example Institute"]
-    assert authors[1].affiliation_blocks == ["Department of Immunology, Example Institute"]
+    assert all(not author.affiliation and not author.affiliation_blocks for author in authors)
+    assert _pubmed_article_affiliations(article, authors) == ["Department of Immunology, Example Institute"]
 
 
 def test_multiple_article_affiliations_not_forced_onto_all_authors() -> None:
@@ -68,7 +66,7 @@ def test_multiple_article_affiliations_not_forced_onto_all_authors() -> None:
     assert authors[1].affiliation_blocks == []
 
 
-def test_single_author_level_affiliation_propagates_to_missing_authors() -> None:
+def test_single_author_affiliation_remains_linked_only_to_that_author() -> None:
     article = ET.fromstring(
         """
         <PubmedArticle>
@@ -97,9 +95,10 @@ def test_single_author_level_affiliation_propagates_to_missing_authors() -> None
 
     assert len(authors) == 2
     assert authors[0].affiliation == "Division of Immunology, Example Institute"
-    assert authors[1].affiliation == "Division of Immunology, Example Institute"
+    assert authors[1].affiliation == ""
     assert authors[0].affiliation_blocks == ["Division of Immunology, Example Institute"]
-    assert authors[1].affiliation_blocks == ["Division of Immunology, Example Institute"]
+    assert authors[1].affiliation_blocks == []
+    assert _pubmed_article_affiliations(article, authors) == ["Division of Immunology, Example Institute"]
 
 
 def test_normalize_affiliation_text_adds_missing_spaces_for_numeric_markers() -> None:

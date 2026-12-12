@@ -1004,6 +1004,74 @@ def test_pubmed_only_name_match_requires_author_verification() -> None:
     assert result.rows[0].uncertainty_reasons == ["PubMed search match needs author verification"]
 
 
+@pytest.mark.parametrize(
+    ("given", "initials", "expected"),
+    [
+        ("Jane Q", "JQ", True),
+        ("Jane", "J", True),
+        ("Jane Quinn", "JQ", True),
+        ("Jane Quincy", "JQ", False),
+        ("Jane R", "JR", False),
+        ("", "JR", False),
+    ],
+)
+def test_author_matching_uses_available_middle_names_and_initials(given, initials, expected) -> None:
+    author = _author(1, "Doe", given, initials, "")
+    assert match_author(author, parse_target_name("Jane Quinn Doe"))[0] is expected
+
+
+def test_same_role_namesakes_require_a_byline_choice_even_with_work_match() -> None:
+    citation = _citation(
+        "24", 2025,
+        [
+            _author(1, "Lee", "Alex", "A", ""),
+            _author(2, "Doe", "Jane Q", "JQ", "Georgetown University"),
+            _author(3, "Doe", "Jane R", "JR", "Georgetown University"),
+            _author(4, "Zhou", "Ada", "A", ""),
+        ],
+    )
+    citation.source_tags = {"qvr", "orcid_works"}
+    clusters, matches = build_clusters([citation], parse_target_name("Jane Doe"))
+    assert len(clusters) == 2
+    selected = [matches[0]]
+
+    result = analyze_citations(
+        [citation], selected, {selected[0].cluster_id}, 2021, 2026,
+        orcid_identifier_matches={"24": ["pmid"]}, identity_matches=matches,
+    )
+
+    assert result.uncertain_indices == [0]
+    assert result.rows[0].review_positions == {2, 3}
+    assert not result.rows[0].include
+
+
+@pytest.mark.parametrize(("linked_affiliation", "included"), [("Georgetown University", True), ("", False)])
+def test_pubmed_identity_support_requires_recurring_coauthors_and_linked_affiliation(
+    linked_affiliation: str, included: bool,
+) -> None:
+    def paper(pmid: str, year: int, affiliation: str) -> Citation:
+        return _citation(pmid, year, [
+            _author(1, "Doe", "Jane", "J", affiliation),
+            _author(2, "Lee", "Alex", "A", ""),
+            _author(3, "Zhou", "Ada", "A", ""),
+        ])
+
+    anchors = [paper("25", 2022, "Georgetown University"), paper("26", 2023, "Georgetown University")]
+    for anchor in anchors:
+        anchor.source_tags = {"qvr"}
+    candidate = paper("27", 2024, linked_affiliation)
+    candidate.article_affiliations = ["Georgetown University"]
+    candidate.source_tags = {"pubmed_search"}
+    citations = [*anchors, candidate]
+    clusters, matches = build_clusters(citations, parse_target_name("Jane Doe"))
+
+    result = analyze_citations(citations, matches, {cluster.cluster_id for cluster in clusters}, 2024, 2026)
+
+    assert result.rows[0].include is included
+    assert "Alex Lee, Ada Zhou" in result.rows[0].identity_evidence[0]
+    assert any("2022, 2023" in item for item in result.rows[0].identity_evidence) is included
+
+
 def test_analyze_citations_forced_include_overrides_exclusion_and_window() -> None:
     target = parse_target_name("Jane Doe")
     citation = _citation(
