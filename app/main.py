@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 import uuid
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -40,6 +40,7 @@ from app.logic import (
     parse_pmids,
     parse_target_name,
     parse_target_orcid,
+    select_computed_author_seeds,
     unresolved_author_role,
     _institution_key,
     _extract_institution_names,
@@ -385,6 +386,9 @@ def _citation_source_badges(citation: Citation) -> list[dict[str, str]]:
         meta = CITATION_SOURCE_BADGE_META.get(tag)
         if meta is None:
             continue
+        if tag == "litsense" and citation.computed_author_seed_pmids:
+            seeds = ", ".join(citation.computed_author_seed_pmids)
+            meta = {**meta, "title": f"{meta['title']} Seed PMIDs: {seeds}."}
         badges.append(meta)
     return badges
 
@@ -1651,6 +1655,7 @@ def _serialize_citation(citation: Citation) -> dict[str, Any]:
         "inferred_co_first_positions": sorted(citation.inferred_co_first_positions),
         "inferred_co_senior_positions": sorted(citation.inferred_co_senior_positions),
         "role_review_positions": sorted(citation.role_review_positions),
+        "computed_author_seed_pmids": citation.computed_author_seed_pmids,
     }
 
 
@@ -1681,6 +1686,7 @@ def _deserialize_citation(payload: dict[str, Any]) -> Citation:
         inferred_co_first_positions={int(v) for v in payload.get("inferred_co_first_positions", [])},
         inferred_co_senior_positions={int(v) for v in payload.get("inferred_co_senior_positions", [])},
         role_review_positions={int(v) for v in payload.get("role_review_positions", [])},
+        computed_author_seed_pmids=[str(v) for v in payload.get("computed_author_seed_pmids", [])],
     )
 
 
@@ -2043,61 +2049,6 @@ def _run_disambiguation_job(
         if perf_enabled:
             user_pubmed_fetch_seconds = time.perf_counter() - stage_started_at
 
-        litsense_pmid_pmids: set[str] = set()
-        litsense_orcid_pmids: set[str] = set()
-        stage_started_at = time.perf_counter() if perf_enabled else 0.0
-        _update_disambiguation_job(
-            run_id,
-            status="running",
-            phase="Querying LitSense for related PMIDs",
-        )
-        litsense_seed_future: Future[set[str]] | None = None
-        litsense_orcid_future: Future[set[str]] | None = None
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            if request_state.parsed_pmids:
-                seed_pmid = request_state.parsed_pmids[0]
-                litsense_seed_future = executor.submit(
-                    client.fetch_litsense_pmids_by_query,
-                    seed_pmid=seed_pmid,
-                    author_name=request_state.author_name,
-                )
-            if target_orcid:
-                litsense_orcid_future = executor.submit(
-                    client.fetch_litsense_pmids_by_orcid,
-                    target_orcid=target_orcid,
-                )
-
-            if litsense_seed_future is not None:
-                seed_pmid = request_state.parsed_pmids[0]
-                try:
-                    litsense_pmid_pmids = litsense_seed_future.result()
-                    logger.info(
-                        "LitSense seed query completed: seed=%s, returned=%d PMID(s)",
-                        seed_pmid,
-                        len(litsense_pmid_pmids),
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning(
-                        "LitSense seed query failed for seed=%s author=%r: %s",
-                        seed_pmid,
-                        request_state.author_name,
-                        exc,
-                    )
-                    errors.append("LitSense PMID query unavailable")
-            if litsense_orcid_future is not None:
-                try:
-                    litsense_orcid_pmids = litsense_orcid_future.result()
-                    logger.info(
-                        "LitSense ORCiD query completed: orcid=%s, returned=%d PMID(s)",
-                        target_orcid,
-                        len(litsense_orcid_pmids),
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("LitSense ORCiD query failed for %s: %s", target_orcid, exc)
-                    errors.append("LitSense ORCiD query unavailable")
-        if perf_enabled:
-            litsense_query_seconds = time.perf_counter() - stage_started_at
-
         work_identifiers: dict[str, set[str]] | None = None
         pmc_work_pmids: dict[str, str] = {}
         doi_work_pmids: set[str] = set()
@@ -2116,6 +2067,45 @@ def _run_disambiguation_job(
                 errors.extend(pmc_warnings + doi_warnings)
             if perf_enabled:
                 orcid_identifier_seconds = time.perf_counter() - stage_started_at
+
+        overlap_pmids = set(pmc_work_pmids)
+        if work_identifiers is not None:
+            overlap_pmids.update(orcid_client.match_citations(
+                target_orcid, citations, work_identifiers=work_identifiers,
+            ))
+        computed_seeds = select_computed_author_seeds(
+            citations, target, target_orcid=target_orcid,
+            qvr_pmids=request_state.seed_pmids, orcid_work_pmids=overlap_pmids,
+        )
+        litsense_seeds_by_pmid: dict[str, list[str]] = {}
+        litsense_orcid_pmids: set[str] = set()
+        stage_started_at = time.perf_counter() if perf_enabled else 0.0
+        _update_disambiguation_job(run_id, status="running", phase="Querying PubMed Computed Authors")
+        logger.info("Computed Authors seed PMIDs in priority order: %s", [citation.pmid for citation, _ in computed_seeds])
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            orcid_future = executor.submit(
+                client.fetch_litsense_pmids_by_orcid, target_orcid=target_orcid,
+            ) if target_orcid else None
+            for citation, author in computed_seeds:
+                try:
+                    found_pmids = client.fetch_litsense_pmids_by_query(
+                        seed_pmid=citation.pmid, author_name=f"{author.last_name}, {author.initials or author.fore_name}",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Computed Authors search failed for seed PMID %s: %s", citation.pmid, exc)
+                    errors.append(f"Computed Authors search unavailable for seed PMID {citation.pmid}")
+                    continue
+                for pmid in found_pmids:
+                    litsense_seeds_by_pmid.setdefault(pmid, []).append(citation.pmid)
+
+            if orcid_future is not None:
+                try:
+                    litsense_orcid_pmids = orcid_future.result()
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Computed Authors search by ORCID failed for %s: %s", target_orcid, exc)
+                    errors.append("Computed Authors search by ORCID unavailable")
+        if perf_enabled:
+            litsense_query_seconds = time.perf_counter() - stage_started_at
 
         _update_disambiguation_job(run_id, status="running", phase="Searching PubMed for the author")
         aliases: list[Author] = []
@@ -2138,7 +2128,7 @@ def _run_disambiguation_job(
         )
         errors.extend(search_warnings)
 
-        litsense_pmids = litsense_pmid_pmids | litsense_orcid_pmids
+        litsense_pmids = set(litsense_seeds_by_pmid) | litsense_orcid_pmids
         orcid_direct_pmids = work_identifiers["pmid"] if work_identifiers is not None else set()
         non_doi_candidates = litsense_pmids | pubmed_pmids | orcid_direct_pmids | set(pmc_work_pmids)
         existing_pmids = {citation.pmid for citation in citations}
@@ -2198,6 +2188,7 @@ def _run_disambiguation_job(
                 citation.source_tags.add("user")
             if citation.pmid in litsense_pmids:
                 citation.source_tags.add("litsense")
+                citation.computed_author_seed_pmids = litsense_seeds_by_pmid.get(citation.pmid, [])
             if citation.pmid in orcid_identifier_matches:
                 citation.source_tags.add("orcid_works")
             if citation.pmid in pubmed_pmids:

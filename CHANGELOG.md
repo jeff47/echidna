@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Query PubMed Computed Authors from up to three verified seed papers, starting with QVR and ORCID overlap when possible. Track the seed PMIDs that returned each candidate.
 - Count confirmed publications while author roles are unresolved and show pending roles in the review page, report, and Excel export.
 - Read structured equal-contribution evidence from PubMed and PMC, expose sources and inference in the report, and send ambiguous groups to review. Show corresponding authorship and CRediT Supervision separately.
 - Tightened author matching and added evidence-ordered review with explicit byline choices for same-paper namesakes. PubMed article affiliations are kept as context.

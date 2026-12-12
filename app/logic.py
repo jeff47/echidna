@@ -1759,6 +1759,87 @@ def _normalize_institution_label(clause: str) -> str:
     return _clean_clause_label(cleaned)
 
 
+def select_computed_author_seeds(
+    citations: list[Citation],
+    target: TargetName,
+    *,
+    target_orcid: str,
+    qvr_pmids: set[str],
+    orcid_work_pmids: set[str],
+    limit: int = 3,
+) -> list[tuple[Citation, Author]]:
+    """Choose submitted papers with a uniquely attributable byline entry."""
+    candidates: list[tuple[Citation, Author]] = []
+    for citation in citations:
+        if citation.byline_conflict:
+            continue
+        matches = [(author, match_author(author, target, target_orcid)[1]) for author in citation.authors]
+        attributed = [author for author, method in matches if method == "orcid"]
+        if not attributed and not any(method == "initials" for _, method in matches):
+            attributed = [author for author, method in matches if method == "given"]
+        if len(attributed) == 1 and attributed[0].last_name and (attributed[0].initials or attributed[0].fore_name):
+            candidates.append((citation, attributed[0]))
+
+    def has_byline_orcid(author: Author) -> bool:
+        return bool(target_orcid and normalize_orcid(author.orcid) == target_orcid)
+
+    def priority(candidate: tuple[Citation, Author]) -> tuple[bool, bool, bool, bool]:
+        citation, author = candidate
+        qvr = citation.pmid in qvr_pmids
+        orcid_work = citation.pmid in orcid_work_pmids
+        return qvr and orcid_work, qvr, has_byline_orcid(author), orcid_work
+
+    if any(citation.pmid in qvr_pmids for citation, _ in candidates):
+        candidates = [
+            (citation, author) for citation, author in candidates
+            if citation.pmid in qvr_pmids or has_byline_orcid(author) or citation.pmid in orcid_work_pmids
+        ]
+    if not candidates or limit < 1:
+        return []
+
+    def name_key(author: Author) -> tuple[str, tuple[str, ...]]:
+        return normalize_token(author.last_name), tuple(_normalized_name_tokens(author.fore_name.split()))
+
+    def institutions(author: Author) -> set[str]:
+        return set(_author_fingerprint(author).split("|")) - {"no-affiliation"}
+
+    institutions_by_pmid = {citation.pmid: institutions(author) for citation, author in candidates}
+    first = max(candidates, key=lambda candidate: (
+        priority(candidate), candidate[0].print_year or 0, _pmid_sort_key(candidate[0].pmid),
+    ))
+    chosen = [first]
+    candidates.remove(first)
+    seen_names = {name_key(first[1])}
+    seen_institutions = set(institutions_by_pmid[first[0].pmid])
+    seen_years = [first[0].print_year] if first[0].print_year is not None else []
+
+    def diversity(candidate: tuple[Citation, Author]) -> tuple[
+        bool, bool, int, tuple[bool, bool, bool, bool], tuple[int, int | str]
+    ]:
+        citation, author = candidate
+        print_year = citation.print_year
+        year_gap = min((abs(print_year - year) for year in seen_years), default=0) if print_year is not None else 0
+        return (
+            name_key(author) not in seen_names,
+            bool(institutions_by_pmid[citation.pmid] - seen_institutions),
+            year_gap,
+            priority(candidate),
+            _pmid_sort_key(citation.pmid),
+        )
+
+    while candidates and len(chosen) < limit:
+        next_seed = max(candidates, key=diversity)
+        candidates.remove(next_seed)
+        citation, author = next_seed
+        chosen.append(next_seed)
+        seen_names.add(name_key(author))
+        seen_institutions.update(institutions_by_pmid[citation.pmid])
+        if citation.print_year is not None:
+            seen_years.append(citation.print_year)
+
+    return chosen
+
+
 def build_clusters(
     citations: list[Citation],
     target: TargetName,

@@ -49,6 +49,7 @@ class Citation:
     inferred_co_first_positions: set[int] = field(default_factory=set)
     inferred_co_senior_positions: set[int] = field(default_factory=set)
     role_review_positions: set[int] = field(default_factory=set)
+    computed_author_seed_pmids: list[str] = field(default_factory=list)
 
     @property
     def first_author_position(self) -> int:

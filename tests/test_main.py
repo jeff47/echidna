@@ -1013,6 +1013,54 @@ def test_disambiguate_merges_litsense_only_pmids_into_verification_flow(
     assert tags_by_pmid["222"] == {"litsense"}
 
 
+def test_disambiguate_queries_orcid_linked_qvr_paper_first_and_keeps_per_seed_results(
+    monkeypatch: pytest.MonkeyPatch, tmp_path,
+) -> None:
+    from app import main as main_module
+
+    orcid = "0000-0002-1825-0097"
+    recent, overlap, older = (_citation("111", year=2025), _citation("222", year=2021), _citation("333", year=2014))
+    overlap.doi = "10.1000/qvr-record"
+    older.authors[0] = Author(1, "New Name", "Jeffrey", "J", "Yale University", orcid=orcid)
+    citations = {citation.pmid: citation for citation in (recent, overlap, older, _citation("444"), _citation("555"))}
+    queries: list[tuple[str, str]] = []
+
+    def search_seed(*, seed_pmid: str, author_name: str) -> set[str]:
+        queries.append((seed_pmid, author_name))
+        if seed_pmid == "111":
+            raise RuntimeError("simulated Computed Authors outage")
+        return {"444", "555"} if seed_pmid == "333" else {"444"}
+
+    monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(main_module, "USAGE_DB_PATH", tmp_path / "usage.db")
+    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids: [citations[pmid] for pmid in pmids])
+    monkeypatch.setattr(main_module.client, "fetch_litsense_pmids_by_query", search_seed)
+    monkeypatch.setattr(main_module.client, "fetch_litsense_pmids_by_orcid", lambda **kwargs: set())
+    monkeypatch.setattr(main_module.client, "search_doi_pmids", lambda dois: ({"222"}, []))
+    monkeypatch.setattr(main_module.orcid_client, "match_affiliations", lambda *args: {})
+    monkeypatch.setattr(
+        main_module.orcid_client, "fetch_work_identifiers",
+        lambda _: {"pmid": set(), "doi": {"10.1000/qvr-record"}, "pmcid": set()},
+    )
+
+    client = TestClient(fastapi_app)
+    response = client.post("/disambiguate", data={
+        "author_name": "Jeffrey Rice", "author_orcid": orcid, "seed_pmids": "111\n222\n333",
+        "start_year": "2020", "end_year": "2026",
+    }, follow_redirects=False)
+    run_id = _queued_run_id(response)
+    assert _wait_for_disambiguation_job(client, run_id)["status"] == "completed"
+    assert queries == [("222", "Rice, J"), ("333", "New Name, J"), ("111", "Rice, J")]
+    run = main_module._load_run_from_disk(run_id)
+    assert run is not None
+    results = {citation.pmid: citation for citation in run.citations}
+    assert results["444"].computed_author_seed_pmids == ["222", "333"]
+    assert results["555"].computed_author_seed_pmids == ["333"]
+    assert "333" in run.excluded_pmids
+    assert run.warnings == ["Computed Authors search unavailable for seed PMID 111"]
+    assert "Seed PMIDs: 222, 333." in client.get(f"/runs/{run_id}").text
+
+
 @pytest.mark.parametrize("include_manual", [False, True])
 def test_disambiguate_tags_seed_and_manual_pmids_separately(
     monkeypatch: pytest.MonkeyPatch, tmp_path, include_manual: bool

@@ -15,6 +15,7 @@ from app.logic import (
     parse_pmids,
     parse_target_name,
     parse_target_orcid,
+    select_computed_author_seeds,
 )
 from app.models import Author, Citation
 
@@ -47,6 +48,37 @@ def _citation(
 def _author(position: int, last: str, fore: str, initials: str, aff: str, *, orcid: str = "") -> Author:
     return Author(position=position, last_name=last, fore_name=fore, initials=initials, affiliation=aff, orcid=orcid)
 
+
+def test_computed_author_seeds_prefer_qvr_orcid_overlap_and_byline_diversity() -> None:
+    orcid = "0000-0002-1825-0097"
+    recent = _citation("101", 2025, [_author(1, "Doe", "Jane", "J", "Georgetown University", orcid=orcid)])
+    overlap = _citation("102", 2023, [_author(1, "Doe", "Jane", "J", "Georgetown University", orcid=orcid)])
+    old_name = _citation("103", 2014, [_author(1, "Lee", "Jane", "J", "Yale University", orcid=orcid)])
+    other_institution = _citation("104", 2018, [_author(1, "Doe", "Jane", "J", "Stanford University")])
+    ambiguous = _citation("105", 2026, [
+        _author(1, "Doe", "Jane", "J", "Georgetown University"),
+        _author(2, "Doe", "", "J", "Yale University"),
+    ])
+    # Work overlap alone cannot choose between two plausible byline entries.
+    selected = select_computed_author_seeds(
+        [recent, ambiguous, overlap, other_institution, old_name], parse_target_name("Jane Doe"),
+        target_orcid=orcid, qvr_pmids={"101", "102", "103", "104", "105"},
+        orcid_work_pmids={"102", "105"},
+    )
+    assert [(citation.pmid, author.last_name) for citation, author in selected] == [
+        ("102", "Doe"), ("103", "Lee"), ("104", "Doe"),
+    ]
+
+
+def test_computed_author_seeds_break_overlap_ties_with_the_byline_orcid() -> None:
+    orcid = "0000-0002-1825-0097"
+    name_only = _citation("101", 2026, [_author(1, "Doe", "Jane", "J", "")])
+    author_orcid = _citation("102", 2021, [_author(1, "Doe", "Jane", "J", "", orcid=orcid)])
+    selected = select_computed_author_seeds(
+        [name_only, author_orcid], parse_target_name("Jane Doe"), target_orcid=orcid,
+        qvr_pmids={"101", "102"}, orcid_work_pmids={"101", "102"}, limit=1,
+    )
+    assert [citation.pmid for citation, _ in selected] == ["102"]
 
 
 

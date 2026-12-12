@@ -64,6 +64,8 @@ For manual entry, use given name followed by surname (`Zhiyong Lu`) or put the s
 
 Use **Paste PMIDs** or upload a PMID text file to add publications. The seed list is submitted separately and carries the **QVR** badge, including duplicates in the manual sources. Additional PMIDs from the text box or text upload carry the **user** badge. LitSense can add a badge independently. Set the year and publication filters, then choose **Find author matches**.
 
+ECHIDNA searches PubMed Computed Authors using up to three submitted papers with clear investigator bylines. It starts with a QVR paper also listed in the investigator’s public ORCID works when available, preferring a matching byline ORCID among those papers. Additional searches favor different published names, affiliations, and career periods. Papers outside the reporting window can help find candidates. The LitSense badge identifies the seed PMIDs that returned each candidate, and ORCID searches also run independently.
+
 Choose **Clear** to empty the query inputs and restore the default publication filters.
 
 With no submitted PMIDs, ECHIDNA can discover indexed articles from the investigator’s public ORCID works, LitSense, and PubMed. If the ORCID is unknown, supply at least one PMID. ORCID works without a resolvable PubMed record are outside this report’s coverage.

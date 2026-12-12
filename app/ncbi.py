@@ -1540,7 +1540,9 @@ def _build_litsense_author_query(*, seed_pmid: str, author_name: str) -> str:
         fallback = author_name.strip()
         return " ".join(part for part in (seed, fallback) if part)
 
-    surname = target.surname.strip()
+    # PubMed bylines use explicit family names. Preserve compound surnames in those queries.
+    family_name, comma, _ = author_name.partition(",")
+    surname = " ".join(family_name.split()) if comma else target.surname
     first_initial = target.initials[:1].upper()
     if not surname or not first_initial:
         fallback = author_name.strip()

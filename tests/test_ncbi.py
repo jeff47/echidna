@@ -407,6 +407,7 @@ def test_extract_litsense_pmids_from_nested_payload() -> None:
     [
         ("39164478", "Jeffrey Stephen Rice", "39164478 Rice J"),
         ("37268776", "Zhiyong Lu", "37268776 Lu Z"),
+        ("20157491", "Islamaj Dogan, R", "20157491 Islamaj Dogan R"),
     ],
 )
 def test_build_litsense_author_query_uses_last_name_and_first_initial(
