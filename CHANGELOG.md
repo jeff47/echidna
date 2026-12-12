@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reused PMCIDs from PubMed XML and pooled HTTP connections to NCBI and ORCID.
 - Shared the NCBI request throttle across app workers on the same host.
 - Added a separate publication breakdown table and kept unresolved roles out of the copyable summary line.
 - Limited role review for PubMed-only bylines without documented shared roles to second and next-to-last authors.

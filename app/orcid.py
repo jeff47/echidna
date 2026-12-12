@@ -68,6 +68,10 @@ class OrcidClient:
         self._next_request_at = 0.0
         self._cached_token: str = ""
         self._token_expires_at: float = 0.0
+        self._http = httpx.Client(timeout=self.timeout, follow_redirects=True)
+
+    def close(self) -> None:
+        self._http.close()
 
     @property
     def is_configured(self) -> bool:
@@ -357,28 +361,27 @@ class OrcidClient:
         data: dict[str, str] | None = None,
     ) -> httpx.Response:
         last_response: httpx.Response | None = None
-        with httpx.Client(timeout=self.timeout, follow_redirects=True) as client:
-            for attempt in range(self.max_retries + 1):
-                self._throttle()
-                response = client.request(method, url, headers=headers, params=params, data=data)
-                last_response = response
-                if response.status_code in (429, 500, 502, 503, 504):
-                    if attempt >= self.max_retries:
-                        response.raise_for_status()
-                    delay_seconds = _retry_delay_seconds(response, attempt)
-                    logger.warning(
-                        "ORCiD request retry: status=%d method=%s url=%s attempt=%d/%d wait=%.2fs",
-                        response.status_code,
-                        method,
-                        url,
-                        attempt + 1,
-                        self.max_retries + 1,
-                        delay_seconds,
-                    )
-                    time.sleep(delay_seconds)
-                    continue
-                response.raise_for_status()
-                return response
+        for attempt in range(self.max_retries + 1):
+            self._throttle()
+            response = self._http.request(method, url, headers=headers, params=params, data=data)
+            last_response = response
+            if response.status_code in (429, 500, 502, 503, 504):
+                if attempt >= self.max_retries:
+                    response.raise_for_status()
+                delay_seconds = _retry_delay_seconds(response, attempt)
+                logger.warning(
+                    "ORCiD request retry: status=%d method=%s url=%s attempt=%d/%d wait=%.2fs",
+                    response.status_code,
+                    method,
+                    url,
+                    attempt + 1,
+                    self.max_retries + 1,
+                    delay_seconds,
+                )
+                time.sleep(delay_seconds)
+                continue
+            response.raise_for_status()
+            return response
         if last_response is not None:
             last_response.raise_for_status()
         raise RuntimeError("ORCiD request failed without response")

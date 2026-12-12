@@ -93,6 +93,7 @@ docker compose up -d
 - Optional `NCBI_EMAIL` can also be set for API identification.
 - `ECHIDNA_NCBI_FETCH_WORKERS` controls parallel chunk fetches during `/disambiguate`; default is `4`.
 - NCBI requests share a rate budget across workers on the same host. The SQLite budget defaults to `ncbi-rate-limit.sqlite3` inside `ECHIDNA_RUNS_DIR`. If overriding `ECHIDNA_NCBI_RATE_LIMIT_DB_PATH`, point all workers at the same writable file on local storage.
+- ECHIDNA uses PMCIDs supplied in PubMed records and asks the ID Converter for missing identifiers. Each worker keeps HTTP pools for NCBI and ORCID requests. New runs retrieve fresh publication and author records.
 - Multi-step run state is persisted on disk for multi-worker deployments; default path is `/tmp/echidna-runs` and can be overridden with `ECHIDNA_RUNS_DIR`.
 - Usage audit records are stored in SQLite at `ECHIDNA_USAGE_DB_PATH`. Default path is the runtime volume at `usage.db` next to `ECHIDNA_RUNS_DIR`.
 - Persisted run state expires after `ECHIDNA_RUN_TTL_SECONDS` seconds. Default is `86400` (24 hours). Expired runs are rejected and cleaned up opportunistically on save/load.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import html
 import importlib.metadata as importlib_metadata
 import io
@@ -65,6 +66,9 @@ app = FastAPI(title="ECHIDNA")
 templates = Jinja2Templates(directory="templates")
 client = NcbiClient()
 orcid_client = OrcidClient()
+# Keep the pools available for background jobs until the worker exits.
+atexit.register(client.close)
+atexit.register(orcid_client.close)
 RUNS_DIR = Path(os.getenv("ECHIDNA_RUNS_DIR", "/tmp/echidna-runs"))
 USAGE_DB_PATH = Path(os.getenv("ECHIDNA_USAGE_DB_PATH", str(RUNS_DIR.parent / "usage.db")))
 admin_basic = HTTPBasic(auto_error=False)

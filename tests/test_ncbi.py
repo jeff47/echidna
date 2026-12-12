@@ -285,7 +285,17 @@ def test_parse_pmc_xml_by_pmcid_splits_batched_article_xml() -> None:
     assert "<article-id pub-id-type=\"pmcid\">PMC222</article-id>" in parsed["PMC222"]
 
 
-def test_fetch_citations_batches_pmc_fetches(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("second_pmcid", "converter_fails", "expected_converter_ids"),
+    [
+        ("PMC222", False, []),
+        ("invalid", False, ["200"]),
+        ("invalid", True, ["200"]),
+    ],
+)
+def test_fetch_citations_reuses_pubmed_pmcids_and_batches_pmc_fetches(
+    monkeypatch, second_pmcid: str, converter_fails: bool, expected_converter_ids: list[str],
+) -> None:
     pubmed_xml = """
     <PubmedArticleSet>
       <PubmedArticle>
@@ -306,6 +316,7 @@ def test_fetch_citations_batches_pmc_fetches(monkeypatch) -> None:
             </AuthorList>
           </Article>
         </MedlineCitation>
+        <PubmedData><ArticleIdList><ArticleId IdType="pmc">PMC111</ArticleId></ArticleIdList></PubmedData>
       </PubmedArticle>
       <PubmedArticle>
         <MedlineCitation>
@@ -325,9 +336,10 @@ def test_fetch_citations_batches_pmc_fetches(monkeypatch) -> None:
             </AuthorList>
           </Article>
         </MedlineCitation>
+        <PubmedData><ArticleIdList><ArticleId IdType="pmc">SECOND_PMCID</ArticleId></ArticleIdList></PubmedData>
       </PubmedArticle>
     </PubmedArticleSet>
-    """
+    """.replace("SECOND_PMCID", second_pmcid)
     pmc_xml = """
     <pmc-articleset>
       <article>
@@ -371,6 +383,8 @@ def test_fetch_citations_batches_pmc_fetches(monkeypatch) -> None:
             return httpx.Response(200, text=pubmed_xml, request=request)
         if params.get("db") == "pmc":
             return httpx.Response(200, text=pmc_xml, request=request)
+        if converter_fails:
+            raise httpx.ReadTimeout("Converter unavailable", request=request)
         return httpx.Response(
             200,
             json={"records": [{"pmid": "100", "pmcid": "PMC111"}, {"pmid": "200", "pmcid": "PMC222"}]},
@@ -382,9 +396,15 @@ def test_fetch_citations_batches_pmc_fetches(monkeypatch) -> None:
 
     citations = client.fetch_citations(["100", "200"])
 
-    assert [citation.pmcid for citation in citations] == ["PMC111", "PMC222"]
-    assert [citation.source_for_roles for citation in citations] == ["pmc", "pmc"]
-    assert [params["id"] for params in requested_params if params.get("db") == "pmc"] == ["111,222"]
+    assert [params["ids"] for params in requested_params if "ids" in params] == expected_converter_ids
+    assert citations[0].pmcid == "PMC111"
+    assert citations[0].source_for_roles == "pmc"
+    assert not any("PMCID mapping failed" in note for note in citations[0].notes)
+    assert citations[1].pmcid == (None if converter_fails else "PMC222")
+    assert citations[1].source_for_roles == ("pubmed" if converter_fails else "pmc")
+    assert [params["id"] for params in requested_params if params.get("db") == "pmc"] == [
+        "111" if converter_fails else "111,222",
+    ]
 
 
 def test_extract_litsense_pmids_from_nested_payload() -> None:

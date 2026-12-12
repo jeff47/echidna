@@ -101,6 +101,10 @@ class NcbiClient:
         rate_limit_db = os.getenv("ECHIDNA_NCBI_RATE_LIMIT_DB_PATH", "").strip()
         default_db = Path(os.getenv("ECHIDNA_RUNS_DIR", "/tmp/echidna-runs")) / "ncbi-rate-limit.sqlite3"
         self._rate_limit = SharedNcbiRateLimit(Path(rate_limit_db) if rate_limit_db else default_db)
+        self._http = httpx.Client(timeout=self.timeout, follow_redirects=True)
+
+    def close(self) -> None:
+        self._http.close()
 
     def fetch_citations(self, pmids: list[str]) -> list[Citation]:
         if not pmids:
@@ -124,22 +128,20 @@ class NcbiClient:
         if perf_enabled:
             pubmed_fetch_seconds = time.perf_counter() - stage_started_at
         logger.info("Parsed %d citation(s) from PubMed", len(citations))
-        try:
+        missing_pmcids = [citation for citation in citations if not citation.pmcid]
+        if missing_pmcids:
             stage_started_at = time.perf_counter() if perf_enabled else 0.0
-            pmcid_map = self._fetch_pmcid_map(pmids)
+            try:
+                pmcid_map = self._fetch_pmcid_map([citation.pmid for citation in missing_pmcids])
+                for citation in missing_pmcids:
+                    citation.pmcid = pmcid_map.get(citation.pmid)
+                logger.info("Mapped %d/%d missing PubMed PMCIDs", len(pmcid_map), len(missing_pmcids))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("PMCID mapping request failed: %s", exc)
+                for citation in missing_pmcids:
+                    citation.notes.append(f"PMCID mapping failed: {exc}")
             if perf_enabled:
                 pmcid_map_seconds = time.perf_counter() - stage_started_at
-            logger.info("Mapped %d/%d PMID(s) to PMCID", len(pmcid_map), len(pmids))
-        except Exception as exc:  # noqa: BLE001
-            pmcid_map = {}
-            if perf_enabled:
-                pmcid_map_seconds = time.perf_counter() - stage_started_at
-            logger.warning("PMCID mapping request failed: %s", exc)
-            for citation in citations:
-                citation.notes.append(f"PMCID mapping failed: {exc}")
-
-        for citation in citations:
-            citation.pmcid = pmcid_map.get(citation.pmid)
 
         pmc_xml_by_pmcid: dict[str, str] = {}
         pmcids = [citation.pmcid for citation in citations if citation.pmcid]
@@ -398,42 +400,41 @@ class NcbiClient:
         current_params: dict[str, str] | None = None
         if params:
             current_params = {key: str(value) for key, value in params.items() if str(value).strip()}
-        with httpx.Client(timeout=self.timeout, follow_redirects=True) as client:
-            for _ in range(max_pages):
-                response: httpx.Response | None = None
-                for attempt in range(self.max_retries + 1):
-                    self._throttle()
-                    candidate = client.get(current_url, params=current_params)
-                    response = candidate
-                    if candidate.status_code in (429, 500, 502, 503, 504):
-                        if attempt >= self.max_retries:
-                            candidate.raise_for_status()
-                        delay_seconds = _retry_delay_seconds(candidate, attempt)
-                        logger.warning(
-                            "LitSense request retry: status=%d url=%s attempt=%d/%d wait=%.2fs",
-                            candidate.status_code,
-                            current_url,
-                            attempt + 1,
-                            self.max_retries + 1,
-                            delay_seconds,
-                        )
-                        time.sleep(delay_seconds)
-                        continue
-                    candidate.raise_for_status()
-                    break
-                if response is None:
-                    raise RuntimeError("LitSense request failed without response")
-                request_count += 1
-                payload = response.json()
-                collected.update(_extract_litsense_pmids(payload))
+        for _ in range(max_pages):
+            response: httpx.Response | None = None
+            for attempt in range(self.max_retries + 1):
+                self._throttle()
+                candidate = self._http.get(current_url, params=current_params)
+                response = candidate
+                if candidate.status_code in (429, 500, 502, 503, 504):
+                    if attempt >= self.max_retries:
+                        candidate.raise_for_status()
+                    delay_seconds = _retry_delay_seconds(candidate, attempt)
+                    logger.warning(
+                        "LitSense request retry: status=%d url=%s attempt=%d/%d wait=%.2fs",
+                        candidate.status_code,
+                        current_url,
+                        attempt + 1,
+                        self.max_retries + 1,
+                        delay_seconds,
+                    )
+                    time.sleep(delay_seconds)
+                    continue
+                candidate.raise_for_status()
+                break
+            if response is None:
+                raise RuntimeError("LitSense request failed without response")
+            request_count += 1
+            payload = response.json()
+            collected.update(_extract_litsense_pmids(payload))
 
-                if not isinstance(payload, dict):
-                    break
-                next_url = str(payload.get("next", "")).strip()
-                if not next_url:
-                    break
-                current_url = next_url
-                current_params = None
+            if not isinstance(payload, dict):
+                break
+            next_url = str(payload.get("next", "")).strip()
+            if not next_url:
+                break
+            current_url = next_url
+            current_params = None
 
         if perf_enabled:
             logger.info(
@@ -458,27 +459,26 @@ class NcbiClient:
             email=self.email,
         )
         last_response: httpx.Response | None = None
-        with httpx.Client(timeout=self.timeout, follow_redirects=True) as client:
-            for attempt in range(self.max_retries + 1):
-                self._throttle()
-                response = client.get(url, params=request_params)
-                last_response = response
-                if response.status_code in (429, 500, 502, 503, 504):
-                    if attempt >= self.max_retries:
-                        response.raise_for_status()
-                    delay_seconds = _retry_delay_seconds(response, attempt)
-                    logger.warning(
-                        "NCBI request retry: status=%d url=%s attempt=%d/%d wait=%.2fs",
-                        response.status_code,
-                        url,
-                        attempt + 1,
-                        self.max_retries + 1,
-                        delay_seconds,
-                    )
-                    time.sleep(delay_seconds)
-                    continue
-                response.raise_for_status()
-                return response
+        for attempt in range(self.max_retries + 1):
+            self._throttle()
+            response = self._http.get(url, params=request_params)
+            last_response = response
+            if response.status_code in (429, 500, 502, 503, 504):
+                if attempt >= self.max_retries:
+                    response.raise_for_status()
+                delay_seconds = _retry_delay_seconds(response, attempt)
+                logger.warning(
+                    "NCBI request retry: status=%d url=%s attempt=%d/%d wait=%.2fs",
+                    response.status_code,
+                    url,
+                    attempt + 1,
+                    self.max_retries + 1,
+                    delay_seconds,
+                )
+                time.sleep(delay_seconds)
+                continue
+            response.raise_for_status()
+            return response
         if last_response is not None:
             last_response.raise_for_status()
         raise RuntimeError("NCBI request failed without response")
@@ -512,7 +512,7 @@ class NcbiClient:
 
             citation = Citation(
                 pmid=pmid,
-                pmcid=None,
+                pmcid=_extract_pubmed_article_pmcid(article),
                 title=title,
                 journal=journal,
                 print_year=parse_year(pub_date),
@@ -734,6 +734,16 @@ def _extract_pubmed_article_doi(article: ET.Element) -> str:
             return doi
 
     return ""
+
+
+def _extract_pubmed_article_pmcid(article: ET.Element) -> str | None:
+    pmcids = {
+        f"PMC{match[1]}"
+        for node in article.findall("./PubmedData/ArticleIdList/ArticleId")
+        if (node.get("IdType") or node.get("idtype") or "").strip().lower() in {"pmc", "pmcid"}
+        if (match := re.fullmatch(r"(?:PMC\s*)?([1-9][0-9]*)", "".join(node.itertext()).strip(), re.IGNORECASE))
+    }
+    return next(iter(pmcids)) if len(pmcids) == 1 else None
 
 
 def _extract_pmc_article_doi(xml_text: str) -> str:
