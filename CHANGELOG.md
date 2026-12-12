@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Count confirmed publications while author roles are unresolved and show pending roles in the review page, report, and Excel export.
 - Read structured equal-contribution evidence from PubMed and PMC, expose sources and inference in the report, and send ambiguous groups to review. Show corresponding authorship and CRediT Supervision separately.
 - Tightened author matching and added evidence-ordered review with explicit byline choices for same-paper namesakes. PubMed article affiliations are kept as context.
 - Added publication discovery from public ORCID work identifiers and date-bounded PubMed author searches. The author confirmation page identifies ORCID works with unmatched bylines.

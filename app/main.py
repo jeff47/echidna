@@ -40,6 +40,7 @@ from app.logic import (
     parse_pmids,
     parse_target_name,
     parse_target_orcid,
+    unresolved_author_role,
     _institution_key,
     _extract_institution_names,
     _infer_us_university_system_label,
@@ -428,11 +429,17 @@ def _orcid_row_fields(
         "orcid_record_url": f"https://orcid.org/{target_orcid}" if (target_orcid and has_identifier_match) else None,
     }
 
-def _default_correction_mode(row: Any) -> str:
+def _default_correction_mode(row: ReportRow) -> str:
     return _counted_mode_from_flags(row) if row.include else "exclude"
 
 
-def _counted_as_category(row: Any) -> str:
+def _counted_as_category(row: ReportRow) -> str:
+    if row.role_unresolved:
+        if row.is_review:
+            return "review · role unresolved"
+        if row.is_preprint:
+            return "preprint · role unresolved"
+        return "role unresolved"
     if row.is_preprint:
         return "1st/Sr preprint" if (row.counted_first or row.counted_senior) else "coauthor preprint"
     if row.is_review:
@@ -440,7 +447,9 @@ def _counted_as_category(row: Any) -> str:
     return "1st/Sr author" if (row.counted_first or row.counted_senior) else "coauthor"
 
 
-def _counted_mode_from_flags(row: Any) -> str:
+def _counted_mode_from_flags(row: ReportRow) -> str:
+    if row.role_unresolved:
+        return _unresolved_role_mode(row)
     if row.is_preprint:
         return "first_senior_preprint" if (row.counted_first or row.counted_senior) else "coauthor_preprint"
     if row.is_review:
@@ -448,7 +457,15 @@ def _counted_mode_from_flags(row: Any) -> str:
     return "first_senior_author" if (row.counted_first or row.counted_senior) else "coauthor"
 
 
-def _apply_correction_mode(row: Any, mode: str) -> None:
+def _unresolved_role_mode(row: ReportRow) -> str:
+    if row.is_review:
+        return "review_role_unresolved"
+    if row.is_preprint:
+        return "preprint_role_unresolved"
+    return "role_unresolved"
+
+
+def _apply_correction_mode(row: ReportRow, mode: str) -> None:
     mode_aliases = {
         "overall": "coauthor",
         "senior": "first_senior_author",
@@ -456,76 +473,31 @@ def _apply_correction_mode(row: Any, mode: str) -> None:
         "review_senior": "first_senior_review",
     }
     mode = mode_aliases.get(mode, mode)
-    if mode == "exclude":
-        row.include = False
-        row.counted_overall = False
-        row.counted_first = False
-        row.counted_senior = False
-        row.counted_review_senior = False
-        row.is_review = False
-        row.is_preprint = False
-        row.preprint_superseded_by = []
+    categories = {
+        "coauthor": ("article", False),
+        "first_senior_author": ("article", True),
+        "coauthor_preprint": ("preprint", False),
+        "first_senior_preprint": ("preprint", True),
+        "coauthor_review": ("review", False),
+        "first_senior_review": ("review", True),
+        "exclude": ("excluded", False),
+        "role_unresolved": ("article", False),
+        "preprint_role_unresolved": ("preprint", False),
+        "review_role_unresolved": ("review", False),
+    }
+    if mode not in categories:
         return
-    if mode == "coauthor":
-        row.include = True
-        row.counted_overall = True
-        row.counted_first = False
-        row.counted_senior = False
-        row.counted_review_senior = False
-        row.is_review = False
-        row.is_preprint = False
-        row.preprint_superseded_by = []
-        return
-    if mode == "first_senior_author":
-        row.include = True
-        row.counted_overall = True
-        row.counted_first = False
-        row.counted_senior = True
-        row.counted_review_senior = False
-        row.is_review = False
-        row.is_preprint = False
-        row.preprint_superseded_by = []
-        return
-    if mode == "coauthor_preprint":
-        row.include = True
-        row.counted_overall = False
-        row.counted_first = False
-        row.counted_senior = False
-        row.counted_review_senior = False
-        row.is_review = False
-        row.is_preprint = True
-        row.preprint_superseded_by = []
-        return
-    if mode == "first_senior_preprint":
-        row.include = True
-        row.counted_overall = False
-        row.counted_first = False
-        row.counted_senior = True
-        row.counted_review_senior = False
-        row.is_review = False
-        row.is_preprint = True
-        row.preprint_superseded_by = []
-        return
-    if mode == "coauthor_review":
-        row.include = True
-        row.counted_overall = False
-        row.counted_first = False
-        row.counted_senior = False
-        row.counted_review_senior = False
-        row.is_review = True
-        row.is_preprint = False
-        row.preprint_superseded_by = []
-        return
-    if mode == "first_senior_review":
-        row.include = True
-        row.counted_overall = False
-        row.counted_first = False
-        row.counted_senior = True
-        row.counted_review_senior = True
-        row.is_review = True
-        row.is_preprint = False
-        row.preprint_superseded_by = []
-        return
+
+    publication_type, senior = categories[mode]
+    row.include = publication_type != "excluded"
+    row.is_review = publication_type == "review"
+    row.is_preprint = publication_type == "preprint"
+    row.counted_overall = publication_type == "article"
+    row.counted_first = False
+    row.counted_senior = senior
+    row.counted_review_senior = row.is_review and senior
+    row.role_unresolved = mode.endswith("role_unresolved")
+    row.preprint_superseded_by = []
 
 
 def _orcid_identifier_crosscheck_available(*, target_orcid: str, orcid_sync_error: str | None) -> bool:
@@ -556,7 +528,10 @@ def _with_row_render_fields(
                 value for value in row.citation.publication_types
                 if not normalize_publication_type(value).startswith("research support")
             ) or "(unknown)"
-        notes = list(row.citation.notes) + list(row.uncertainty_reasons)
+        role_issue = unresolved_author_role(row.citation, row.review_positions or row.matched_positions)
+        notes = list(row.citation.notes) + [
+            reason for reason in row.uncertainty_reasons if row.role_unresolved or reason != role_issue
+        ]
         role_positions = row.matched_positions if row.reviewed_position is not None else (
             row.review_positions or row.matched_positions
         )
@@ -612,7 +587,7 @@ def _with_row_render_fields(
                 "needs_byline_choice": bool(row.review_positions and row.reviewed_position is None),
                 "role_source": row.citation.source_for_roles,
                 "role_evidence": _role_evidence_summary(row.citation, role_positions),
-                "shared_role_review": bool(role_positions & row.citation.role_review_positions),
+                "unresolved_role_mode": _unresolved_role_mode(row),
                 "notes": "; ".join(deduped_notes),
                 "include": row.include,
                 "status_label": (
@@ -627,7 +602,7 @@ def _with_row_render_fields(
                             else ("included" if row.include else "excluded")
                         )
                     )
-                ),
+                ) + (" · role unresolved" if row.include and row.role_unresolved else ""),
             }
         )
     return rows
@@ -659,7 +634,7 @@ def _apply_uncertain_selection_and_corrections(
     for idx in analysis.uncertain_indices:
         row = analysis.rows[idx]
         has_position = _apply_reviewed_position(row, positions_by_pmid.get(row.citation.pmid))
-        row.include = idx in accepted_row_indices and has_position
+        row.include = has_position and (row.include or idx in accepted_row_indices)
         if not row.include:
             continue
         mode = corrections_by_pmid.get(row.citation.pmid)
@@ -678,8 +653,13 @@ def _apply_reviewed_position(row: ReportRow, raw_position: str | None) -> bool:
     citation = row.citation
     row.reviewed_position = position
     row.matched_positions = {position}
-    row.counted_first = position in ({citation.first_author_position} | citation.co_first_positions)
-    row.counted_senior = position in ({citation.last_author_position} | citation.co_senior_positions)
+    row.role_unresolved = bool(unresolved_author_role(citation, {position}))
+    row.counted_first = not row.role_unresolved and position in (
+        {citation.first_author_position} | citation.co_first_positions
+    )
+    row.counted_senior = not row.role_unresolved and position in (
+        {citation.last_author_position} | citation.co_senior_positions
+    )
     row.counted_review_senior = row.is_review and row.counted_senior
     return True
 
@@ -718,7 +698,7 @@ def _rebuild_analysis_with_overrides(
     for row in analysis.rows:
         if row.uncertainty_reasons:
             has_position = _apply_reviewed_position(row, positions_by_pmid.get(row.citation.pmid))
-            row.include = has_position and row.citation.pmid in accepted_uncertain_pmids
+            row.include = has_position and (row.include or row.citation.pmid in accepted_uncertain_pmids)
 
     corrections_by_pmid = _parse_correction_entries(correction_entries)
     for row in analysis.rows:
@@ -2510,7 +2490,11 @@ def _render_analysis_result(
         author_count = len(row.citation.authors)
         if author_count > REPORT_AUTHOR_LIST_LIMIT:
             report_row["long_author_count"] = author_count
-            report_row["matched_author_roles"] = _report_author_roles(row.citation, row.matched_positions)
+            author_roles = _report_author_roles(row.citation, row.matched_positions)
+            if row.role_unresolved:
+                for author_role in author_roles:
+                    author_role["role"] = "Role unresolved"
+            report_row["matched_author_roles"] = author_roles
     accepted_uncertain_pmids = sorted(
         {
             row.citation.pmid

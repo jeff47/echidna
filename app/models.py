@@ -107,3 +107,4 @@ class ReportRow:
     identity_evidence: list[str] = field(default_factory=list)
     identity_evidence_pmids: list[str] = field(default_factory=list)
     identity_support: int = 0
+    role_unresolved: bool = False

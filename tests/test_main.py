@@ -1562,26 +1562,27 @@ def test_review_orders_role_checks_first_and_requires_explicit_byline_choice(mon
 
     review = client.post("/citation-select", data=form)
     assert review.status_code == 200
-    assert review.text.index("Include PMID 202") < review.text.index("Include PMID 101")
+    assert review.text.index("PMID 202 included") < review.text.index("Include PMID 101")
+    assert re.search(r'value="202::role_unresolved"\s+selected', review.text)
     assert 'value="101::2"' in review.text
     assert 'aria-label="Include PMID 101" checked' not in review.text
 
     unresolved = client.post("/finalize", data={**form, "accepted_row_indices": "0"})
     assert unresolved.status_code == 200
-    assert "0 total, 0 1st/Sr author" in unresolved.text
+    assert "1 total, 0 1st/Sr author, 1 with role unresolved" in unresolved.text
 
     resolved = client.post(
         "/finalize", data={**form, "accepted_row_indices": "0", "author_position_entries": "101::2"},
     )
     assert resolved.status_code == 200
-    assert "1 total, 0 1st/Sr author" in resolved.text
+    assert "2 total, 0 1st/Sr author, 1 with role unresolved" in resolved.text
     assert 'name="author_position_entries" value="101::2"' in resolved.text
 
     corrected = client.post(
         "/report-correct", data={**form, "accepted_uncertain_pmids": "101", "author_position_entries": "101::2"},
     )
     assert corrected.status_code == 200
-    assert "1 total, 0 1st/Sr author" in corrected.text
+    assert "2 total, 0 1st/Sr author, 1 with role unresolved" in corrected.text
 
     exported = client.post(
         "/report-correct",
@@ -1591,6 +1592,22 @@ def test_review_orders_role_checks_first_and_requires_explicit_byline_choice(mon
     sheet = load_workbook(BytesIO(exported.content))["Publications"]
     categories = {row[0]: row[-1] for row in sheet.iter_rows(min_row=2, values_only=True)}
     assert categories["PMID 101"] == "coauthor"
+    assert categories["PMID 202"] == "role unresolved"
+
+    role_verified = client.post(
+        "/report-correct", data={
+            **form, "accepted_uncertain_pmids": "101", "author_position_entries": "101::2",
+            "correction_entries": "202::first_senior_author",
+        },
+    )
+    assert "2 total, 1 1st/Sr author" in role_verified.text
+    assert 'value="202::first_senior_author" selected' in role_verified.text
+    assert "with role unresolved" not in role_verified.text
+
+    for route in ("/finalize", "/report-correct"):
+        excluded = client.post(route, data={**form, "correction_entries": "202::exclude"})
+        assert excluded.status_code == 200
+        assert "0 total, 0 1st/Sr author" in excluded.text
 
 
 def test_xlsx_download_filename_uses_surname_plus_initials_for_full_name() -> None:

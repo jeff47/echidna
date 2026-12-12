@@ -142,6 +142,7 @@ python -m pytest
 - The report and Excel export retain the role evidence and source. Corresponding author and CRediT Supervision labels describe contributions separately from the first and senior counts.
 - First and last positions refer to named individuals in the byline. A sole individual counts as both.
 - If no PMC role data is available, first and senior authorship use the PubMed byline order. Middle-author matches still require review where missing PMC role data could affect the count.
+- A confirmed publication stays in its publication total while its author role is unresolved. The review page, report, and Excel export label the pending role. Choose a verified role to apply authorship credit or select **exclude** to remove the paper.
 - When PubMed and PMC disagree on the people or their order, the report keeps the PubMed byline and asks the user to verify the role. Metadata can be carried across only for a uniquely matched author.
 - Conflicting middle names or initials prevent name-based attribution. A paper with multiple plausible byline positions requires a specific author choice. Article-level PubMed affiliations are shown as context and contribute no evidence about an individual author.
 - A PubMed-only match can skip identity review when it has the investigator’s byline ORCID, or when one compatible name has an author-linked affiliation seen on verified papers within three years and at least two coauthors each recur on at least two verified papers. Any unresolved roles still go to review.

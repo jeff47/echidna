@@ -2058,6 +2058,18 @@ def has_confident_definitive_match(
     return True
 
 
+def unresolved_author_role(citation: Citation, positions: set[int]) -> str:
+    if citation.byline_conflict:
+        return "PubMed and PMC bylines differ; verify author position and role"
+    if positions & citation.role_review_positions:
+        return "Shared authorship evidence is ambiguous; verify the author role"
+    byline_ends = {citation.first_author_position, citation.last_author_position}
+    documented_roles = byline_ends | citation.co_first_positions | citation.co_senior_positions
+    if citation.source_for_roles == "pubmed" and len(byline_ends) > 1 and positions - documented_roles:
+        return "PMC missing; co-first/co-senior not detectable"
+    return ""
+
+
 def _coauthor_key(author: Author) -> str:
     orcid = normalize_orcid(author.orcid)
     if orcid:
@@ -2201,17 +2213,16 @@ def analyze_citations(
             has_work_orcid = (
                 has_work_orcid and len(matched_mentions) == 1 and matched_mentions[0].method == "given"
             )
-        has_definitive_match = has_confident_definitive_match(
-            citation,
-            {m.position for m in matched_mentions},
-            orcid_confirmed=has_author_orcid or has_work_orcid,
-        )
         positions = {match.position for match in matched_mentions}
         review_positions = positions if len(positions) > 1 else set()
+        work_confirmed = has_work_orcid or "qvr" in citation.source_tags
+        if citation.byline_conflict:
+            work_confirmed = work_confirmed and any(match.method == "given" for match in selected_mentions)
+        confirmed_identity = len(positions) == 1 and (has_author_orcid or work_confirmed)
         if review_positions:
             reasons.append("multiple matching authors with same/similar name")
 
-        if any(m.method == "initials" for m in selected_mentions) and not has_definitive_match:
+        if any(m.method == "initials" for m in selected_mentions) and not confirmed_identity:
             reasons.append("matched by initials fallback")
         evidence_by_position = {
             match.position: verified_bylines.evidence(citation, match)
@@ -2222,26 +2233,22 @@ def analyze_citations(
             has_author_orcid or (supported and not reasons and not citation.byline_conflict)
         ):
             reasons.append("PubMed search match needs author verification")
-        identity_review = bool(reasons) or citation.byline_conflict
-
         first_position = citation.first_author_position
         last_position = citation.last_author_position
         selected_positions = {m.position for m in selected_mentions}
         first_positions = {first_position} | citation.co_first_positions
         senior_positions = {last_position} | citation.co_senior_positions
-        if citation.byline_conflict:
-            reasons.append("PubMed and PMC bylines differ; verify author position and role")
-        elif (review_positions or selected_positions) & citation.role_review_positions:
-            reasons.append("Shared authorship evidence is ambiguous; verify the author role")
-        elif (
-            citation.source_for_roles == "pubmed"
-            and first_position != last_position
-            and not selected_positions.intersection(first_positions | senior_positions)
+        role_issue = unresolved_author_role(citation, review_positions or selected_positions)
+        if role_issue and not confirmed_identity and selected_mentions and all(
+            not _author_record_affiliation_blocks(match.author) for match in selected_mentions
         ):
-            reasons.append("PMC missing; co-first/co-senior not detectable")
+            reasons.append("No affiliation listed for matched author")
+        identity_review = bool(reasons) or (citation.byline_conflict and not confirmed_identity)
+        if role_issue:
+            reasons.append(role_issue)
 
-        counted_first = bool(first_positions & selected_positions)
-        counted_senior = bool(senior_positions & selected_positions)
+        counted_first = not role_issue and bool(first_positions & selected_positions)
+        counted_senior = not role_issue and bool(senior_positions & selected_positions)
         preprint_article = is_preprint_article(citation)
         review_article = is_review_article(citation)
         counted_review_senior = review_article and counted_senior
@@ -2257,7 +2264,8 @@ def analyze_citations(
             is_review=review_article,
             is_preprint=preprint_article,
             uncertainty_reasons=reasons,
-            include=not reasons and not superseded_preprint,
+            include=not identity_review and not superseded_preprint,
+            role_unresolved=bool(role_issue),
             forced_include=force_included,
             matched_positions=set(selected_positions),
             preprint_superseded_by=superseded_by,
@@ -2316,7 +2324,9 @@ def format_summary(
     overall_included = [r for r in included if r.counted_overall]
     total = len(overall_included)
     first_senior = [r for r in overall_included if r.counted_first or r.counted_senior]
+    unresolved = sum(1 for r in overall_included if r.role_unresolved)
     review_senior_total = sum(1 for r in included if r.counted_review_senior)
+    unresolved_reviews = sum(1 for r in included if r.is_review and r.role_unresolved)
     preprint_total = sum(1 for r in included if r.is_preprint)
     detail = _first_senior_detail(first_senior)
     summary = (
@@ -2325,10 +2335,14 @@ def format_summary(
     )
     if detail:
         summary += f" ({detail})"
+    if unresolved:
+        summary += f", {unresolved} with role unresolved"
     summary += "."
     additional_counts = []
     if review_senior_total:
         additional_counts.append(f"{review_senior_total} review(s) as Sr author")
+    if unresolved_reviews:
+        additional_counts.append(f"{unresolved_reviews} review(s) with role unresolved")
     if preprint_total:
         additional_counts.append(f"{preprint_total} preprint(s)")
     if additional_counts:

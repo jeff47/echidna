@@ -327,6 +327,7 @@
                     {% else %}
                       <select name="correction_entries" aria-label="Count PMID {{ row.pmid }} as">
                       <option value="{{ row.pmid }}::exclude" {% if row.correction_default == 'exclude' %}selected{% endif %}>exclude</option>
+                      <option value="{{ row.pmid }}::{{ row.unresolved_role_mode }}" {% if row.correction_default == row.unresolved_role_mode %}selected{% endif %}>role unresolved</option>
                       <option value="{{ row.pmid }}::coauthor" {% if row.correction_default == 'coauthor' %}selected{% endif %}>coauthor</option>
                       <option value="{{ row.pmid }}::first_senior_author" {% if row.correction_default == 'first_senior_author' %}selected{% endif %}>1st/Sr author</option>
                       <option value="{{ row.pmid }}::coauthor_preprint" {% if row.correction_default == 'coauthor_preprint' %}selected{% endif %}>coauthor preprint</option>

@@ -952,7 +952,8 @@ def test_pubmed_role_warning_depends_on_author_position(
 
     assert result.uncertain_indices == ([0] if needs_review else [])
     row = result.rows[0]
-    assert row.include is (not needs_review)
+    assert row.include
+    assert row.role_unresolved is needs_review
     assert row.counted_first is counted_first
     assert row.counted_senior is counted_senior
     assert row.uncertainty_reasons == (
@@ -974,8 +975,9 @@ def test_analysis_uses_last_personal_position_and_reviews_conflicting_bylines(by
 
     result = analyze_citations([citation], matches, {clusters[0].cluster_id}, 2021, 2026)
 
-    assert result.rows[0].counted_senior is True
-    assert result.rows[0].include is (not byline_conflict)
+    assert result.rows[0].counted_senior is (not byline_conflict)
+    assert result.rows[0].role_unresolved is byline_conflict
+    assert result.rows[0].include
     assert result.uncertain_indices == ([0] if byline_conflict else [])
 
 
@@ -1016,8 +1018,41 @@ def test_structured_pubmed_roles_count_inferred_cofirst_and_review_ambiguity() -
     result = analyze_citations([inferred, ambiguous], matches, {cluster.cluster_id for cluster in clusters}, 2021, 2026)
 
     assert result.rows[0].include and result.rows[0].counted_first
-    assert not result.rows[1].include
+    assert result.rows[1].include and result.rows[1].role_unresolved
+    assert not result.rows[1].counted_first and not result.rows[1].counted_senior
     assert result.rows[1].uncertainty_reasons == ["Shared authorship evidence is ambiguous; verify the author role"]
+
+
+def test_pending_review_and_preprint_roles_preserve_publication_type() -> None:
+    authors = [_author(1, "Lee", "Alex", "A", ""), _author(2, "Doe", "Jane", "J", ""),
+               _author(3, "Zhou", "Ada", "A", "")]
+    citations = [
+        _citation("34", 2025, authors, source="pubmed", publication_types=["Review"]),
+        _citation("35", 2025, authors, source="pubmed", publication_types=["Preprint"]),
+    ]
+    for citation in citations:
+        citation.source_tags = {"qvr"}
+    clusters, matches = build_clusters(citations, parse_target_name("Jane Doe"))
+    result = analyze_citations(citations, matches, {cluster.cluster_id for cluster in clusters}, 2021, 2026)
+
+    assert all(row.include and row.role_unresolved and not row.counted_overall for row in result.rows)
+    assert result.rows[0].is_review and result.rows[1].is_preprint
+    summary = format_summary(result.rows, 2021, 2026)
+    assert "0 total, 0 1st/Sr author" in summary
+    assert "1 review(s) with role unresolved and 1 preprint(s)" in summary
+
+
+def test_missing_role_metadata_does_not_confirm_a_weak_identity() -> None:
+    citation = _citation("36", 2025, [
+        _author(1, "Lee", "Alex", "A", ""),
+        _author(2, "Doe", "Jane", "J", ""),
+        _author(3, "Zhou", "Ada", "A", ""),
+    ], source="pubmed")
+    clusters, matches = build_clusters([citation], parse_target_name("Jane Doe"))
+    result = analyze_citations([citation], matches, {clusters[0].cluster_id}, 2021, 2026)
+
+    row = result.rows[0]
+    assert row.role_unresolved and row.identity_review and not row.include
 
 
 @pytest.mark.parametrize(
