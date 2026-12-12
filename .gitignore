@@ -58,3 +58,4 @@ pubmed-NIAIDgr-affiliations-heuristics-normalizer-review.csv
 pubmed-NIAIDgr-affiliations.txt
 *.csv
 pi-seed-*.json
+/example-seeds/
