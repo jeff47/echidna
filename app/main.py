@@ -13,8 +13,10 @@ import subprocess
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, cast
@@ -50,7 +52,7 @@ from app.logic import (
     _has_distinctive_institution_overlap,
 )
 from app.auth import verify_password_against_hash
-from app.models import Author, AuthorMatch, Citation, Cluster, ReportRow, RoleEvidence
+from app.models import Author, AuthorMatch, Citation, Cluster, ReportRow, RoleEvidence, TargetName
 from app.ncbi import NcbiClient, _normalize_affiliation_text, split_chunks
 from app.orcid import OrcidClient
 from app.perf import perf_logging_enabled
@@ -92,6 +94,8 @@ class RunState:
     warnings: list[str] = field(default_factory=list)
     created_at: float = field(default_factory=time.time)
     seed_affiliation: str = ""
+    verified_aliases: tuple[TargetName, ...] = ()
+    orcid_work_identifiers: dict[str, set[str]] | None = None
 
 
 @dataclass(slots=True)
@@ -1187,6 +1191,7 @@ def _fetch_citation_chunks_parallel(
     pmid_chunks: list[list[str]],
     *,
     chunk_label: str,
+    pmc_filter: Callable[[Citation], bool] | None = None,
 ) -> tuple[list[Citation], list[str]]:
     if not pmid_chunks:
         return [], []
@@ -1195,8 +1200,9 @@ def _fetch_citation_chunks_parallel(
     errors_by_chunk: dict[int, str] = {}
     max_workers = min(NCBI_FETCH_WORKERS, len(pmid_chunks))
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        fetch_options = {"pmc_filter": pmc_filter} if pmc_filter is not None else {}
         future_by_index = {
-            executor.submit(client.fetch_citations, chunk): idx
+            executor.submit(client.fetch_citations, chunk, **fetch_options): idx
             for idx, chunk in enumerate(pmid_chunks)
         }
         for future, idx in future_by_index.items():
@@ -1326,10 +1332,12 @@ def _build_excluded_citation_rows(
     matched_pmids = {match.pmid for match in matches}
     rows: list[dict[str, object]] = []
     for pmid in sorted(excluded_pmids):
-        if pmid not in matched_pmids:
-            continue
         citation = citation_by_pmid.get(pmid)
         if citation is None:
+            continue
+        if pmid not in matched_pmids and not (
+            citation.pmc_deferred and citation.source_tags & {"qvr", "user", "orcid_works"}
+        ):
             continue
         rows.append(
             {
@@ -1546,6 +1554,11 @@ def _serialize_run(run: RunState) -> dict[str, Any]:
         "orcid_identifier_matches": {k: list(v) for k, v in run.orcid_identifier_matches.items()},
         "orcid_affiliation_matches": {k: {str(sub_k): str(sub_v) for sub_k, sub_v in value.items()} for k, value in run.orcid_affiliation_matches.items()},
         "orcid_sync_error": run.orcid_sync_error,
+        "verified_aliases": [alias.raw for alias in run.verified_aliases],
+        "orcid_work_identifiers": (
+            {kind: sorted(values) for kind, values in run.orcid_work_identifiers.items()}
+            if run.orcid_work_identifiers is not None else None
+        ),
         "warnings": list(run.warnings),
     }
 
@@ -1558,6 +1571,7 @@ def _deserialize_run(payload: dict[str, Any], *, created_at_fallback: float | No
         created_at = float(created_at_raw) if created_at_raw is not None else time.time()
     except (TypeError, ValueError):
         created_at = time.time()
+    work_identifiers = payload.get("orcid_work_identifiers")
     return RunState(
         author_name=str(payload["author_name"]),
         seed_affiliation=str(payload.get("seed_affiliation", "")),
@@ -1583,6 +1597,11 @@ def _deserialize_run(payload: dict[str, Any], *, created_at_fallback: float | No
         orcid_sync_error=(str(payload.get("orcid_sync_error", "")).strip() or None),
         warnings=[str(v) for v in payload.get("warnings", [])],
         created_at=created_at,
+        verified_aliases=tuple(parse_target_name(str(alias)) for alias in payload.get("verified_aliases", [])),
+        orcid_work_identifiers=(
+            {kind: {str(value) for value in work_identifiers.get(kind, [])} for kind in ("pmid", "pmcid", "doi")}
+            if isinstance(work_identifiers, dict) else None
+        ),
     )
 
 
@@ -1661,6 +1680,7 @@ def _serialize_citation(citation: Citation) -> dict[str, Any]:
         "inferred_co_senior_positions": sorted(citation.inferred_co_senior_positions),
         "role_review_positions": sorted(citation.role_review_positions),
         "computed_author_seed_pmids": citation.computed_author_seed_pmids,
+        "pmc_deferred": citation.pmc_deferred,
     }
 
 
@@ -1692,6 +1712,7 @@ def _deserialize_citation(payload: dict[str, Any]) -> Citation:
         inferred_co_senior_positions={int(v) for v in payload.get("inferred_co_senior_positions", [])},
         role_review_positions={int(v) for v in payload.get("role_review_positions", [])},
         computed_author_seed_pmids=[str(v) for v in payload.get("computed_author_seed_pmids", [])],
+        pmc_deferred=bool(payload.get("pmc_deferred", False)),
     )
 
 
@@ -1751,6 +1772,44 @@ def _load_run(run_id: str) -> RunState:
         raise HTTPException(status_code=404, detail="Run not found or expired")
     RUNS[run_id] = run
     return run
+
+
+def _enrich_restored_citations(run_id: str, run: RunState, pmids: set[str]) -> tuple[str, RunState]:
+    restored = [deepcopy(citation) for citation in run.citations if citation.pmc_deferred and citation.pmid in pmids]
+    if not restored:
+        return run_id, run
+
+    client.enrich_pmc_citations(restored)
+    _sanitize_citation_affiliations(restored)
+    orcid_matches = dict(run.orcid_identifier_matches)
+    if run.orcid_work_identifiers is not None:
+        new_matches = orcid_client.match_citations(
+            run.target_orcid, restored, work_identifiers=run.orcid_work_identifiers,
+        )
+        for citation in restored:
+            if new_ids := new_matches.get(citation.pmid):
+                existing_ids = orcid_matches.get(citation.pmid, [])
+                orcid_matches[citation.pmid] = sorted(set(existing_ids) | set(new_ids))
+                citation.source_tags.add("orcid_works")
+
+    _, matches = build_clusters(
+        restored, parse_target_name(run.author_name), target_orcid=run.target_orcid,
+        verified_aliases=run.verified_aliases,
+    )
+    restored_by_pmid = {citation.pmid: citation for citation in restored}
+    enriched_run = replace(
+        run,
+        citations=[restored_by_pmid.get(citation.pmid, citation) for citation in run.citations],
+        matches=[match for match in run.matches if match.pmid not in restored_by_pmid] + matches,
+        orcid_identifier_matches=orcid_matches,
+        orcid_affiliation_matches={
+            pmid: match for pmid, match in run.orcid_affiliation_matches.items() if pmid not in restored_by_pmid
+        },
+    )
+    # Keep concurrent submissions independent. The form carries this run's enriched snapshot forward.
+    enriched_run_id = uuid.uuid4().hex
+    _save_run(enriched_run_id, enriched_run)
+    return enriched_run_id, enriched_run
 
 
 def _index_context(
@@ -2033,11 +2092,16 @@ def _run_disambiguation_job(
     window_end = None if request_state.all_years_enabled else request_state.end_year
     discovered_pmids: list[str] = []
 
+    def eligible_for_pmc(citation: Citation) -> bool:
+        return citation_in_window(citation, window_start, window_end) and not (
+            citation_matches_excluded_type(citation, request_state.excluded_type_terms)[0]
+        )
+
     try:
         _update_disambiguation_job(
             run_id,
             status="running",
-            phase="Fetching user-submitted PMIDs from PubMed and PMC",
+            phase="Fetching submitted PubMed citations and eligible PMC articles",
         )
         citations: list[Citation] = []
         errors: list[str] = []
@@ -2048,6 +2112,7 @@ def _run_disambiguation_job(
         chunk_citations, chunk_errors = _fetch_citation_chunks_parallel(
             user_chunks,
             chunk_label="Input PMID",
+            pmc_filter=eligible_for_pmc,
         )
         citations.extend(chunk_citations)
         errors.extend(chunk_errors)
@@ -2142,14 +2207,19 @@ def _run_disambiguation_job(
             _update_disambiguation_job(
                 run_id,
                 status="running",
-                phase=f"Fetching {len(discovered_pmids)} additional PMIDs from PubMed and PMC",
+                phase=f"Fetching {len(discovered_pmids)} PubMed citations and eligible PMC articles",
             )
             stage_started_at = time.perf_counter() if perf_enabled else 0.0
             discovery_chunks = split_chunks(discovered_pmids)
             discovery_chunk_count = len(discovery_chunks)
+            # A DOI-only candidate with no DOI in PubMed may need PMC to verify the ORCID work.
+            needs_doi_verification = doi_work_pmids - non_doi_candidates
             chunk_citations, chunk_errors = _fetch_citation_chunks_parallel(
                 discovery_chunks,
                 chunk_label="Discovered PMID",
+                pmc_filter=lambda citation: eligible_for_pmc(citation) or (
+                    citation.pmid in needs_doi_verification and not citation.doi
+                ),
             )
             citations.extend(chunk_citations)
             errors.extend(chunk_errors)
@@ -2327,6 +2397,8 @@ def _run_disambiguation_job(
                 orcid_sync_error=orcid_sync_error,
                 warnings=errors,
                 seed_affiliation=request_state.seed_affiliation,
+                verified_aliases=verified_aliases,
+                orcid_work_identifiers=work_identifiers,
             ),
         )
         if perf_enabled:
@@ -3141,7 +3213,7 @@ def citation_select(
 ) -> HTMLResponse:
     run = _load_run(run_id)
     selected = set(selected_cluster_ids)
-    forced_excluded_pmids = set(selected_excluded_pmids)
+    forced_excluded_pmids = set(selected_excluded_pmids) & run.excluded_pmids
     if not selected:
         return _render_disambiguation_result(
             request,
@@ -3151,6 +3223,8 @@ def citation_select(
             selected_excluded_pmids=forced_excluded_pmids,
             status_code=400,
         )
+
+    run_id, run = _enrich_restored_citations(run_id, run, forced_excluded_pmids)
 
     cluster_label_by_id = {cluster.cluster_id: cluster.label for cluster in run.clusters}
     selected_matches = _filter_matches_for_analysis(
@@ -3244,7 +3318,8 @@ def analyze(
     run = _load_run(run_id)
     selected = set(selected_cluster_ids)
     selected_pmid_set = set(selected_pmids)
-    forced_excluded_pmids = set(selected_excluded_pmids)
+    forced_excluded_pmids = set(selected_excluded_pmids) & run.excluded_pmids
+    run_id, run = _enrich_restored_citations(run_id, run, forced_excluded_pmids)
     logger.info(
         "Analyze request: run_id=%s, selected_clusters=%d, selected_pmids=%d, forced_excluded=%d, pmid_filter_enabled=%d",
         run_id,
@@ -3313,7 +3388,8 @@ def finalize(
     run = _load_run(run_id)
     selected = set(selected_cluster_ids)
     selected_pmid_set = set(selected_pmids)
-    forced_excluded_pmids = set(selected_excluded_pmids)
+    forced_excluded_pmids = set(selected_excluded_pmids) & run.excluded_pmids
+    run_id, run = _enrich_restored_citations(run_id, run, forced_excluded_pmids)
     accepted = set(accepted_row_indices)
     logger.info(
         "Finalize request: run_id=%s, selected_clusters=%d, selected_pmids=%d, forced_excluded=%d, pmid_filter_enabled=%d, accepted_uncertain=%d, corrections=%d",
@@ -3394,7 +3470,8 @@ def report_correct(
     run = _load_run(run_id)
     selected = set(selected_cluster_ids)
     selected_pmid_set = set(selected_pmids)
-    forced_excluded_pmids = set(selected_excluded_pmids)
+    forced_excluded_pmids = set(selected_excluded_pmids) & run.excluded_pmids
+    run_id, run = _enrich_restored_citations(run_id, run, forced_excluded_pmids)
     accepted_uncertain_set = set(accepted_uncertain_pmids)
     logger.info(
         "Report-correct request: run_id=%s, selected_clusters=%d, selected_pmids=%d, forced_excluded=%d, corrections=%d",

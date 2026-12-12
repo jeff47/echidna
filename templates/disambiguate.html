@@ -226,16 +226,18 @@
             {% endif %}
           </div>
         {% endfor %}
-        {% if excluded_citation_rows_by_type %}
+        {% if excluded_citation_rows_by_type or excluded_citation_rows_by_window %}
           <h2 id="excluded-citations">Excluded publications</h2>
-          <p class="muted">These publications match the author but were filtered out by publication type. Expand the list to include an individual publication.</p>
+          <p class="muted">Expand a list to review publications filtered out by year or publication type and include individual publications.</p>
+        {% endif %}
+        {% for label, rows in [('Publication Type', excluded_citation_rows_by_type), ('Year Window', excluded_citation_rows_by_window)] %}
+          {% if rows %}
           <details class="excluded-group">
-            <summary>Excluded By Publication Type ({{ excluded_citation_rows_by_type|length }})</summary>
+            <summary>Excluded By {{ label }} ({{ rows|length }})</summary>
             <div class="group-body">
-              {% if excluded_citation_rows_by_type %}
                 <div class="scroll-table-window">
                   <p class="table-hint">Scroll for more columns.</p>
-                  <div class="table-scroll" tabindex="0" role="region" aria-label="Publications excluded by type">
+                  <div class="table-scroll" tabindex="0" role="region" aria-label="Publications excluded by {{ label|lower }}">
                     <table class="subtable publication-table">
                         <thead>
                           <tr>
@@ -249,9 +251,9 @@
                           </tr>
                         </thead>
                         <tbody>
-                          {% for row in excluded_citation_rows_by_type %}
+                          {% for row in rows %}
                             <tr class="excluded">
-                              <td><input type="checkbox" name="selected_excluded_pmids" value="{{ row.pmid }}" {% if row.pmid in selected_excluded_pmids %}checked{% endif %}></td>
+                              <td><input type="checkbox" name="selected_excluded_pmids" value="{{ row.pmid }}" aria-label="Include PMID {{ row.pmid }}" {% if row.pmid in selected_excluded_pmids %}checked{% endif %}></td>
                               <td>{{ row.year if row.year else 'n/a' }}</td>
                               <td>{{ row.journal }}</td>
                               <td><a href="{{ row.pmid_link }}" target="_blank" rel="noopener">{{ row.title }}</a></td>
@@ -272,12 +274,10 @@
                     </table>
                   </div>
                 </div>
-              {% else %}
-                <p class="muted">No matched citations were excluded by publication type.</p>
-              {% endif %}
             </div>
           </details>
-        {% endif %}
+          {% endif %}
+        {% endfor %}
         <button type="submit">Confirm author groups</button>
       </form>
 

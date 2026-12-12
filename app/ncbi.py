@@ -7,6 +7,7 @@ import re
 import time
 import unicodedata
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Iterable
@@ -106,13 +107,34 @@ class NcbiClient:
     def close(self) -> None:
         self._http.close()
 
-    def fetch_citations(self, pmids: list[str]) -> list[Citation]:
+    def fetch_citations(
+        self, pmids: list[str], *, pmc_filter: Callable[[Citation], bool] | None = None,
+    ) -> list[Citation]:
         if not pmids:
             return []
 
         perf_enabled = perf_logging_enabled()
         started_at = time.perf_counter() if perf_enabled else 0.0
-        pubmed_fetch_seconds = 0.0
+        citations = self._parse_pubmed(self._fetch_pubmed_xml(pmids))
+        for citation in citations:
+            citation.pmc_deferred = pmc_filter is not None and not pmc_filter(citation)
+        eligible = [citation for citation in citations if not citation.pmc_deferred]
+        logger.info("Parsed %d PubMed citation(s), %d eligible for PMC enrichment", len(citations), len(eligible))
+        if perf_enabled:
+            logger.info(
+                "perf ncbi.fetch_citations pmids=%d citations=%d pmc_deferred=%d pubmed_fetch_seconds=%.3f",
+                len(pmids), len(citations), len(citations) - len(eligible), time.perf_counter() - started_at,
+            )
+        self.enrich_pmc_citations(eligible)
+        return citations
+
+    def enrich_pmc_citations(self, citations: list[Citation]) -> None:
+        """Add PMC metadata in place to PubMed citations already fetched for this run."""
+        if not citations:
+            return
+
+        perf_enabled = perf_logging_enabled()
+        started_at = time.perf_counter() if perf_enabled else 0.0
         pmcid_map_seconds = 0.0
         pmc_fetch_seconds = 0.0
         pmc_parse_seconds = 0.0
@@ -120,26 +142,21 @@ class NcbiClient:
         pmc_fetch_attempts = 0
         pmc_fetch_successes = 0
         pmc_fetch_failures = 0
-
-        logger.info("Fetching PubMed citations for %d PMID(s)", len(pmids))
-        stage_started_at = time.perf_counter() if perf_enabled else 0.0
-        pubmed_xml = self._fetch_pubmed_xml(pmids)
-        citations = self._parse_pubmed(pubmed_xml)
-        if perf_enabled:
-            pubmed_fetch_seconds = time.perf_counter() - stage_started_at
-        logger.info("Parsed %d citation(s) from PubMed", len(citations))
-        missing_pmcids = [citation for citation in citations if not citation.pmcid]
+        for citation in citations:
+            citation.pmc_deferred = False
+        missing_pmcids = {citation.pmid: citation for citation in citations if not citation.pmcid}
         if missing_pmcids:
             stage_started_at = time.perf_counter() if perf_enabled else 0.0
-            try:
-                pmcid_map = self._fetch_pmcid_map([citation.pmid for citation in missing_pmcids])
-                for citation in missing_pmcids:
-                    citation.pmcid = pmcid_map.get(citation.pmid)
-                logger.info("Mapped %d/%d missing PubMed PMCIDs", len(pmcid_map), len(missing_pmcids))
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("PMCID mapping request failed: %s", exc)
-                for citation in missing_pmcids:
-                    citation.notes.append(f"PMCID mapping failed: {exc}")
+            for chunk in split_chunks(missing_pmcids):
+                try:
+                    pmcid_map = self._fetch_pmcid_map(chunk)
+                    for pmid in chunk:
+                        missing_pmcids[pmid].pmcid = pmcid_map.get(pmid)
+                    logger.info("Mapped %d/%d missing PubMed PMCIDs", len(pmcid_map), len(chunk))
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("PMCID mapping request failed: %s", exc)
+                    for pmid in chunk:
+                        missing_pmcids[pmid].notes.append(f"PMCID mapping failed: {exc}")
             if perf_enabled:
                 pmcid_map_seconds = time.perf_counter() - stage_started_at
 
@@ -191,26 +208,22 @@ class NcbiClient:
         if perf_enabled:
             logger.info(
                 (
-                    "perf ncbi.fetch_citations pmids=%d citations=%d pmc_attempts=%d "
-                    "pmc_successes=%d pmc_failures=%d pmc_request_count=%d pubmed_fetch_seconds=%.3f "
+                    "perf ncbi.enrich_pmc_citations citations=%d pmc_attempts=%d "
+                    "pmc_successes=%d pmc_failures=%d pmc_request_count=%d "
                     "pmcid_map_seconds=%.3f pmc_fetch_seconds=%.3f pmc_parse_seconds=%.3f "
                     "min_interval_seconds=%.3f total_seconds=%.3f"
                 ),
-                len(pmids),
                 len(citations),
                 pmc_fetch_attempts,
                 pmc_fetch_successes,
                 pmc_fetch_failures,
                 pmc_request_count,
-                pubmed_fetch_seconds,
                 pmcid_map_seconds,
                 pmc_fetch_seconds,
                 pmc_parse_seconds,
                 self.min_interval_seconds,
                 time.perf_counter() - started_at,
             )
-
-        return citations
 
     def _fetch_pubmed_xml(self, pmids: list[str]) -> str:
         params = {

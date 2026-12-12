@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Deferred PMC enrichment for date- and type-excluded papers until a reviewer restores them.
 - Reused PMCIDs from PubMed XML and pooled HTTP connections to NCBI and ORCID.
 - Shared the NCBI request throttle across app workers on the same host.
 - Added a separate publication breakdown table and kept unresolved roles out of the copyable summary line.

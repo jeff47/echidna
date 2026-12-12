@@ -2280,6 +2280,8 @@ def analyze_citations(
             selected_mentions = matched_mentions
 
         reasons: list[str] = []
+        if force_included and not selected_mentions:
+            reasons.append("Could not match the investigator on the restored byline")
 
         has_author_orcid = any(m.method == "orcid" for m in selected_mentions)
         work_from_orcid = bool(orcid_works.get(citation.pmid))
@@ -2313,7 +2315,10 @@ def analyze_citations(
         selected_positions = {m.position for m in selected_mentions}
         first_positions = {first_position} | citation.co_first_positions
         senior_positions = {last_position} | citation.co_senior_positions
-        role_issue = unresolved_author_role(citation, review_positions or selected_positions)
+        role_issue = (
+            unresolved_author_role(citation, review_positions or selected_positions)
+            if selected_positions else "The investigator's author role is unresolved"
+        )
         if role_issue and not confirmed_identity and selected_mentions and all(
             not _author_record_affiliation_blocks(match.author) for match in selected_mentions
         ):

@@ -484,7 +484,7 @@ def test_with_row_render_fields_adds_superseded_preprint_note() -> None:
 def test_fetch_citation_chunks_parallel_preserves_chunk_order(monkeypatch) -> None:
     from app import main as main_module
 
-    def fake_fetch_citations(pmids: list[str]) -> list[Citation]:
+    def fake_fetch_citations(pmids: list[str], **kwargs) -> list[Citation]:
         if pmids == ["1"]:
             time.sleep(0.05)
         return [_citation(pmid) for pmid in pmids]
@@ -786,7 +786,7 @@ def test_admin_usage_returns_recorded_disambiguate_runs(
     monkeypatch.setenv("ECHIDNA_ADMIN_PASSWORD_HASH", scrypt_password_hash("secret", salt=b"0123456789abcdef"))
     monkeypatch.setattr(main_module, "USAGE_DB_PATH", tmp_path / "usage.db")
     monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
-    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids: [_citation("111")])
+    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids, **kwargs: [_citation("111")])
     monkeypatch.setattr(
         main_module.client,
         "fetch_litsense_pmids_by_query",
@@ -900,7 +900,7 @@ def test_disambiguate_succeeds_when_usage_audit_writes_fail(monkeypatch: pytest.
 
     monkeypatch.setattr(main_module, "USAGE_DB_PATH", tmp_path / "usage.db")
     monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
-    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids: [_citation("111")])
+    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids, **kwargs: [_citation("111")])
     monkeypatch.setattr(
         main_module.client,
         "fetch_litsense_pmids_by_query",
@@ -968,7 +968,7 @@ def test_disambiguate_merges_litsense_only_pmids_into_verification_flow(
 
     monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
 
-    def fake_fetch_citations(pmids: list[str]) -> list[Citation]:
+    def fake_fetch_citations(pmids: list[str], **kwargs) -> list[Citation]:
         fetch_batches.append(list(pmids))
         return [citation_by_pmid[pmid] for pmid in pmids if pmid in citation_by_pmid]
 
@@ -1013,6 +1013,121 @@ def test_disambiguate_merges_litsense_only_pmids_into_verification_flow(
     assert tags_by_pmid["222"] == {"litsense"}
 
 
+def test_pmc_enrichment_is_deferred_for_excluded_records_and_runs_on_restore(
+    monkeypatch: pytest.MonkeyPatch, tmp_path,
+) -> None:
+    from app import main as main_module
+
+    def pubmed_article(pmid: str, year: int, kind: str, *, known_pmcid: bool = True) -> str:
+        authors = (
+            ("Lee", "Alex"), ("Rice", "Jeffrey"), ("Stone", "Jane"),
+        ) if pmid == "222" else (("Rice", "Jeffrey"),)
+        byline = "".join(
+            f"<Author><LastName>{last}</LastName><ForeName>{given}</ForeName>"
+            f"<Initials>{given[0]}</Initials></Author>" for last, given in authors
+        )
+        identifier = f'<ArticleId IdType="pmc">PMC{pmid}</ArticleId>' if known_pmcid else ""
+        return f"""
+        <PubmedArticle><MedlineCitation><PMID>{pmid}</PMID><Article>
+          <ArticleTitle>Paper {pmid}</ArticleTitle>
+          <Journal><ISOAbbreviation>J Test</ISOAbbreviation>
+            <JournalIssue><PubDate><Year>{year}</Year></PubDate></JournalIssue>
+          </Journal>
+          <AuthorList>{byline}</AuthorList>
+          <PublicationTypeList><PublicationType>{kind}</PublicationType></PublicationTypeList>
+        </Article></MedlineCitation>
+        <PubmedData><ArticleIdList>{identifier}</ArticleIdList></PubmedData></PubmedArticle>
+        """
+
+    raw_pubmed = {
+        "111": pubmed_article("111", 2024, "Journal Article"),
+        "222": pubmed_article("222", 2015, "Journal Article", known_pmcid=False),
+        "333": pubmed_article("333", 2024, "Editorial"),
+        "444": pubmed_article("444", 2016, "Journal Article"),
+    }
+    raw_pmc = {
+        "PMC111": """
+            <article><front><article-meta><contrib-group>
+              <contrib contrib-type="author"><name><surname>Rice</surname><given-names>Jeffrey</given-names></name></contrib>
+            </contrib-group></article-meta></front></article>
+        """,
+        "PMC222": """
+            <article><front><article-meta><contrib-group>
+              <contrib contrib-type="author" equal-contrib="yes">
+                <name><surname>Lee</surname><given-names>Alex</given-names></name></contrib>
+              <contrib contrib-type="author" equal-contrib="yes">
+                <name><surname>Rice</surname><given-names>Jeffrey</given-names></name></contrib>
+              <contrib contrib-type="author">
+                <name><surname>Stone</surname><given-names>Jane</given-names></name></contrib>
+            </contrib-group></article-meta></front></article>
+        """,
+    }
+    pubmed_calls: list[list[str]] = []
+    pmc_calls: list[list[str]] = []
+    converter_calls: list[list[str]] = []
+    discovery_seeds: list[str] = []
+
+    def fetch_pubmed(pmids: list[str]) -> str:
+        pubmed_calls.append(pmids)
+        return "<PubmedArticleSet>" + "".join(raw_pubmed[pmid] for pmid in pmids) + "</PubmedArticleSet>"
+
+    def fetch_pmc(pmcids: list[str]) -> tuple[dict[str, str], int]:
+        pmc_calls.append(pmcids)
+        return {pmcid: raw_pmc[pmcid] for pmcid in pmcids}, 1
+
+    def convert(pmids: list[str]) -> dict[str, str]:
+        converter_calls.append(pmids)
+        return {pmid: f"PMC{pmid}" for pmid in pmids}
+
+    def search_from_seed(*, seed_pmid: str, author_name: str) -> set[str]:
+        discovery_seeds.append(seed_pmid)
+        return {"444"}
+
+    monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(main_module, "USAGE_DB_PATH", tmp_path / "usage.db")
+    monkeypatch.setattr(main_module.client, "_fetch_pubmed_xml", fetch_pubmed)
+    monkeypatch.setattr(main_module.client, "_fetch_pmc_xml_map", fetch_pmc)
+    monkeypatch.setattr(main_module.client, "_fetch_pmcid_map", convert)
+    monkeypatch.setattr(main_module.client, "fetch_litsense_pmids_by_query", search_from_seed)
+
+    client = TestClient(fastapi_app)
+    response = client.post("/disambiguate", data={
+        "author_name": "Jeffrey Rice", "seed_pmids": "111\n222\n333", "start_year": "2020", "end_year": "2026",
+    }, follow_redirects=False)
+    original_run_id = _queued_run_id(response)
+    assert _wait_for_disambiguation_job(client, original_run_id)["status"] == "completed"
+    original_run = main_module._load_run_from_disk(original_run_id)
+    assert original_run is not None
+    assert original_run.excluded_pmids == {"222", "333", "444"}
+    assert {citation.pmid for citation in original_run.citations if citation.pmc_deferred} == {"222", "333", "444"}
+    assert "222" in discovery_seeds
+    assert pmc_calls == [["PMC111"]]
+    assert converter_calls == []
+    assert 'name="selected_excluded_pmids" value="222"' in client.get(f"/runs/{original_run_id}").text
+
+    selection = client.post("/citation-select", data={
+        "run_id": original_run_id, "selected_cluster_ids": original_run.clusters[0].cluster_id,
+        "selected_excluded_pmids": "222",
+    })
+    assert selection.status_code == 200
+    assert "2 total, 2 1st/Sr author" in selection.text
+    assert pmc_calls == [["PMC111"], ["PMC222"]]
+    assert converter_calls == [["222"]]
+    assert pubmed_calls == [["111", "222", "333"], ["444"]]
+
+    continuation = re.search(r'name="run_id" value="([0-9a-f]{32})"', selection.text)
+    assert continuation is not None
+    restored_id = continuation[1]
+    main_module.RUNS.pop(restored_id, None)
+    export = client.post("/report-correct", data={
+        "run_id": restored_id, "selected_cluster_ids": original_run.clusters[0].cluster_id,
+        "selected_excluded_pmids": "222", "download": "xlsx",
+    })
+    assert export.status_code == 200
+    assert export.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert pmc_calls == [["PMC111"], ["PMC222"]]
+
+
 def test_disambiguate_queries_orcid_linked_qvr_paper_first_and_keeps_per_seed_results(
     monkeypatch: pytest.MonkeyPatch, tmp_path,
 ) -> None:
@@ -1033,7 +1148,7 @@ def test_disambiguate_queries_orcid_linked_qvr_paper_first_and_keeps_per_seed_re
 
     monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
     monkeypatch.setattr(main_module, "USAGE_DB_PATH", tmp_path / "usage.db")
-    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids: [citations[pmid] for pmid in pmids])
+    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids, **kwargs: [citations[pmid] for pmid in pmids])
     monkeypatch.setattr(main_module.client, "fetch_litsense_pmids_by_query", search_seed)
     monkeypatch.setattr(main_module.client, "fetch_litsense_pmids_by_orcid", lambda **kwargs: set())
     monkeypatch.setattr(main_module.client, "search_doi_pmids", lambda dois: ({"222"}, []))
@@ -1069,7 +1184,7 @@ def test_disambiguate_tags_seed_and_manual_pmids_separately(
 
     monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
     monkeypatch.setattr(main_module, "USAGE_DB_PATH", tmp_path / "usage.db")
-    def fetch_citations(pmids: list[str]) -> list[Citation]:
+    def fetch_citations(pmids: list[str], **kwargs) -> list[Citation]:
         citations = [_citation(pmid) for pmid in pmids]
         for citation in citations:
             if citation.pmid == "111":
@@ -1129,7 +1244,7 @@ def test_disambiguate_include_preprints_toggle_controls_preprint_exclusion(
 
     monkeypatch.setattr(main_module, "RUNS_DIR", tmp_path / "runs")
 
-    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids: [citation_111])
+    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids, **kwargs: [citation_111])
     monkeypatch.setattr(
         main_module.client,
         "fetch_litsense_pmids_by_query",
@@ -1174,7 +1289,7 @@ def test_disambiguate_accepts_orcid_with_no_submitted_pmids(monkeypatch: pytest.
         return {"111"}
 
     monkeypatch.setattr(main_module.client, "fetch_litsense_pmids_by_orcid", search_by_orcid)
-    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids: [_citation(pmid) for pmid in pmids])
+    monkeypatch.setattr(main_module.client, "fetch_citations", lambda pmids, **kwargs: [_citation(pmid) for pmid in pmids])
     monkeypatch.setattr(main_module.orcid_client, "match_affiliations", lambda *args: {})
 
     client = TestClient(fastapi_app)
@@ -1210,7 +1325,7 @@ def test_disambiguate_discovers_orcid_and_pubmed_works_without_submitted_pmids(
         assert not aliases and (start_year, end_year) == (2020, 2026)
         return {"111", "444"}, ["PubMed surname and initials search returned 200 of 400 results"]
 
-    def fetch_citations(pmids: list[str]) -> list[Citation]:
+    def fetch_citations(pmids: list[str], **kwargs) -> list[Citation]:
         fetches.extend(pmids)
         citations = [_citation(pmid) for pmid in pmids]
         for citation in citations:
