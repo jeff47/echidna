@@ -436,7 +436,10 @@ def test_fetch_litsense_pmids_by_query_uses_percent_encoded_spaces(monkeypatch) 
     assert captured["initial_url"] == f"{LITSENSE_AUTHOR_URL}?query=39164478%20Rice%20J"
 
 
-def test_fetch_litsense_pmids_by_orcid_retries_after_429(monkeypatch) -> None:
+@pytest.mark.parametrize("service", ["computed-authors", "eutilities"])
+def test_ncbi_requests_acquire_the_budget_again_when_retrying(monkeypatch, service: str) -> None:
+    reservations: list[float] = []
+
     class FakeClient:
         def __init__(self) -> None:
             self.calls = 0
@@ -449,6 +452,7 @@ def test_fetch_litsense_pmids_by_orcid_retries_after_429(monkeypatch) -> None:
 
         def get(self, url: str, params: dict[str, str] | None = None) -> httpx.Response:
             self.calls += 1
+            assert len(reservations) == self.calls
             request = httpx.Request("GET", url, params=params)
             if self.calls == 1:
                 return httpx.Response(429, headers={"Retry-After": "0"}, request=request)
@@ -460,11 +464,15 @@ def test_fetch_litsense_pmids_by_orcid_retries_after_429(monkeypatch) -> None:
     monkeypatch.setattr(ncbi_module.httpx, "Client", lambda *args, **kwargs: fake_http_client)
     monkeypatch.setattr(ncbi_module.time, "sleep", lambda seconds: sleep_calls.append(seconds))
 
-    client = NcbiClient()
-    monkeypatch.setattr(client, "_throttle", lambda: None)
+    client = NcbiClient(api_key="")
+    monkeypatch.setattr(client._rate_limit, "wait", reservations.append)
+    if service == "computed-authors":
+        pmids = client.fetch_litsense_pmids_by_orcid(target_orcid="0000-0002-1825-0097", max_pages=1)
+        assert pmids == {"12345"}
+    else:
+        response = client._request(f"{ncbi_module.EUTILS_BASE}/efetch.fcgi", {"db": "pubmed", "id": "12345"})
+        assert response.status_code == 200
 
-    pmids = client.fetch_litsense_pmids_by_orcid(target_orcid="0000-0002-1825-0097", max_pages=1)
-
-    assert pmids == {"12345"}
     assert fake_http_client.calls == 2
+    assert reservations == [0.34, 0.34]
     assert sleep_calls == [0.5]

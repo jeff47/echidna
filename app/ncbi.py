@@ -4,11 +4,11 @@ import html
 import logging
 import os
 import re
-import threading
 import time
 import unicodedata
 from collections import defaultdict
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import quote
 from xml.etree import ElementTree as ET
@@ -17,6 +17,7 @@ import httpx
 
 from app.logic import normalize_orcid, parse_target_name, parse_year
 from app.models import Author, Citation, RoleEvidence, TargetName
+from app.ncbi_rate_limit import SharedNcbiRateLimit
 from app.perf import perf_logging_enabled
 
 EUTILS_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
@@ -97,8 +98,9 @@ class NcbiClient:
         self.tool = os.getenv("NCBI_TOOL", "ECHIDNA").strip() or "ECHIDNA"
         self.max_retries = max_retries
         self.min_interval_seconds = 0.11 if self.api_key else 0.34
-        self._next_request_at = 0.0
-        self._throttle_lock = threading.Lock()
+        rate_limit_db = os.getenv("ECHIDNA_NCBI_RATE_LIMIT_DB_PATH", "").strip()
+        default_db = Path(os.getenv("ECHIDNA_RUNS_DIR", "/tmp/echidna-runs")) / "ncbi-rate-limit.sqlite3"
+        self._rate_limit = SharedNcbiRateLimit(Path(rate_limit_db) if rate_limit_db else default_db)
 
     def fetch_citations(self, pmids: list[str]) -> list[Citation]:
         if not pmids:
@@ -482,11 +484,7 @@ class NcbiClient:
         raise RuntimeError("NCBI request failed without response")
 
     def _throttle(self) -> None:
-        with self._throttle_lock:
-            now = time.monotonic()
-            if now < self._next_request_at:
-                time.sleep(self._next_request_at - now)
-            self._next_request_at = time.monotonic() + self.min_interval_seconds
+        self._rate_limit.wait(self.min_interval_seconds)
 
     def _parse_pubmed(self, xml_text: str) -> list[Citation]:
         root = ET.fromstring(xml_text)

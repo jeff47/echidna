@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Shared the NCBI request throttle across app workers on the same host.
 - Added a separate publication breakdown table and kept unresolved roles out of the copyable summary line.
 - Limited role review for PubMed-only bylines without documented shared roles to second and next-to-last authors.
 - Put identity and conflicting authorship evidence in the main review queue and collapsed routine role checks into an optional section.
