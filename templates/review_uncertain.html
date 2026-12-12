@@ -7,7 +7,7 @@
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <style>
     body { font-family: "Source Sans 3", "Segoe UI", sans-serif; margin: 0; background: #f4f5f7; color: #1f2933; }
-    main { max-width: 1200px; margin: 2rem auto; padding: 0 1rem; }
+    main { max-width: 1280px; margin: 2rem auto; padding: 0 1rem; }
     .card { background: white; border: 1px solid #d9e2ec; border-radius: 12px; padding: 1.25rem; }
     table { width: 100%; border-collapse: collapse; }
     th, td { border-bottom: 1px solid #d9e2ec; text-align: left; vertical-align: top; padding: 0.5rem; font-size: 0.95rem; }
@@ -111,12 +111,49 @@
     }
   </style>
   {% include "_workflow_styles.html" %}
+  <style>
+    .review-table { min-width: 70rem; table-layout: fixed; }
+    .review-table .publication-col { width: 6rem; }
+    .review-table .identifiers-col { width: 7.25rem; }
+    .review-table .title-col { width: 13%; }
+    .review-table .journal-col { width: 5.75rem; }
+    .review-table .date-col { width: 7rem; }
+    .review-table .authors-col { width: 14%; }
+    .review-table .role-col { width: 10.5rem; }
+    .review-table .source-col { width: 4.75rem; }
+    .review-table th,
+    .review-table .identifier-link { white-space: nowrap; }
+    .review-table td { overflow-wrap: break-word; }
+    .review-table .identifier-link { display: block; }
+    .review-table .source-badge,
+    .review-table .orcid-badge { margin-inline: 0 0.25rem; }
+    .review-table .byline-picker { display: block; margin-top: 0.5rem; }
+    .review-table select { max-width: 100%; }
+    .review-table .byline-picker select { display: block; }
+    .review-table ul { margin: 0.35rem 0 0.65rem; padding-inline-start: 1.15rem; }
+    .review-table .evidence-link { white-space: nowrap; }
+
+    @media (max-width: 76rem) {
+      .review-table-hint { display: block; margin: 0.5rem 0; color: #52606d; font-size: 0.85rem; }
+    }
+  </style>
 </head>
 <body>
 {% macro review_table(rows, label) %}
-  <p class="table-hint">Scroll for more columns.</p>
+  <p class="table-hint review-table-hint">Scroll for more columns.</p>
   <div class="table-scroll" tabindex="0" role="region" aria-label="{{ label }}">
-    <table class="publication-table">
+    <table class="publication-table review-table">
+        <colgroup>
+          <col class="publication-col">
+          <col class="identifiers-col">
+          <col class="title-col">
+          <col class="journal-col">
+          <col class="date-col">
+          <col class="authors-col">
+          <col class="role-col">
+          <col class="source-col">
+          <col>
+        </colgroup>
         <thead>
           <tr>
             <th>Publication</th>
@@ -141,8 +178,9 @@
                 {% endif %}
               </td>
               <td>
-                <a href="{{ row.pmid_link }}" target="_blank" rel="noopener">PMID {{ row.pmid }}</a>{% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}{% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}
-                {% if row.pmcid %}<br><a href="{{ row.pmcid_link }}" target="_blank" rel="noopener">{{ row.pmcid }}</a>{% endif %}
+                <a class="identifier-link" href="{{ row.pmid_link }}" target="_blank" rel="noopener">PMID {{ row.pmid }}</a>
+                {% if row.pmcid %}<a class="identifier-link" href="{{ row.pmcid_link }}" target="_blank" rel="noopener">{{ row.pmcid }}</a>{% endif %}
+                {% for badge in row.source_badges %}<span class="{{ badge.class }}" title="{{ badge.title }}">{{ badge.label }}</span>{% endfor %}{% if row.orcid_badge_show %}<a class="{{ row.orcid_badge_class }}" href="{{ row.orcid_record_url }}" target="_blank" rel="noopener" title="{{ row.orcid_badge_title }}"><span class="orcid-badge-orc">ORC</span><span class="orcid-badge-id">iD</span></a>{% endif %}
               </td>
               <td>{{ row.title }}</td>
               <td>{{ row.journal }}</td>
@@ -150,7 +188,7 @@
               <td>
                 {{ row.authors_html|safe }}
                 {% if row.position_choices %}
-                  <label>Investigator on the byline
+                  <label class="byline-picker">Investigator on the byline
                     <select name="author_position_entries">
                       <option value="">Choose an author</option>
                       {% for author in row.position_choices %}
@@ -182,7 +220,7 @@
                 {% if row.identity_evidence_pmids %}
                   Supporting papers
                   {% for pmid in row.identity_evidence_pmids %}
-                    <a href="https://pubmed.ncbi.nlm.nih.gov/{{ pmid }}/" target="_blank" rel="noopener">{{ pmid }}</a>
+                    <a class="evidence-link" href="https://pubmed.ncbi.nlm.nih.gov/{{ pmid }}/" target="_blank" rel="noopener">{{ pmid }}</a>
                   {% endfor %}
                   <br>
                 {% endif %}
