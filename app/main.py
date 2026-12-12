@@ -533,7 +533,6 @@ def _with_row_render_fields(
     for idx, row in enumerate(analysis.rows):
         counted_as = _counted_as_category(row)
         counted_as_report = counted_as if row.include else "exclude"
-        counted_mode = _counted_mode_from_flags(row)
         if is_review_article(row.citation):
             publication_types = "Review"
         else:
@@ -596,7 +595,6 @@ def _with_row_render_fields(
                 "counted_as": counted_as,
                 "counted_as_report": counted_as_report,
                 "correction_default": _default_correction_mode(row),
-                "correction_default_uncertain": counted_mode,
                 "needs_byline_choice": bool(row.review_positions and row.reviewed_position is None),
                 "role_source": row.citation.source_for_roles,
                 "role_evidence": _role_evidence_summary(row.citation, role_positions),
@@ -638,22 +636,28 @@ def _parse_correction_entries(correction_entries: list[str]) -> dict[str, str]:
 def _apply_uncertain_selection_and_corrections(
     *,
     analysis: AnalysisResult,
-    accepted_row_indices: set[int],
     correction_entries: list[str],
     author_position_entries: list[str] | None = None,
+    accepted_row_indices: set[int] | None = None,
 ) -> None:
     corrections_by_pmid = _parse_correction_entries(correction_entries)
     positions_by_pmid = _parse_correction_entries(author_position_entries or [])
     for idx in analysis.uncertain_indices:
         row = analysis.rows[idx]
-        has_position = _apply_reviewed_position(row, positions_by_pmid.get(row.citation.pmid))
-        row.include = has_position and (row.include or idx in accepted_row_indices)
-        if not row.include:
+        if not _apply_reviewed_position(row, positions_by_pmid.get(row.citation.pmid)):
+            row.include = False
             continue
+        if accepted_row_indices is not None:
+            row.include = row.include or idx in accepted_row_indices
+            if not row.include:
+                continue
         mode = corrections_by_pmid.get(row.citation.pmid)
-        if not mode or mode in {"byline", _counted_mode_from_flags(row)}:
-            continue
-        _apply_correction_mode(row, mode)
+        if mode == "exclude":
+            row.include = False
+        elif mode == _counted_mode_from_flags(row) or (mode == "byline" and row.reviewed_position is not None):
+            row.include = True
+        elif mode and mode != "byline":
+            _apply_correction_mode(row, mode)
 
 
 def _apply_reviewed_position(row: ReportRow, raw_position: str | None) -> bool:
@@ -3384,6 +3388,7 @@ def finalize(
     accepted_row_indices: list[int] = Form(default=[]),
     correction_entries: list[str] = Form(default=[]),
     author_position_entries: list[str] = Form(default=[]),
+    review_entries: list[str] = Form(default=[]),
 ) -> HTMLResponse:
     run = _load_run(run_id)
     selected = set(selected_cluster_ids)
@@ -3399,7 +3404,7 @@ def finalize(
         len(forced_excluded_pmids),
         pmid_filter_enabled,
         len(accepted),
-        len(correction_entries),
+        len(review_entries or correction_entries),
     )
 
     filtered_matches = _filter_matches_for_analysis(
@@ -3422,10 +3427,11 @@ def finalize(
         identity_matches=run.matches,
     )
 
+    # Review forms opened before the dropdown change still require explicit checkbox confirmation.
     _apply_uncertain_selection_and_corrections(
         analysis=analysis,
-        accepted_row_indices=accepted,
-        correction_entries=correction_entries,
+        accepted_row_indices=None if review_entries else accepted,
+        correction_entries=review_entries or correction_entries,
         author_position_entries=author_position_entries,
     )
     out_of_window_rows = _build_out_of_window_rows(

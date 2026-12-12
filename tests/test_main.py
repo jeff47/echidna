@@ -1727,14 +1727,13 @@ def test_review_collapses_optional_roles_and_requires_explicit_byline_choice(mon
     assert review.status_code == 200
     priority, optional = review.text.split('<details class="optional-role-checks">', 1)
     assert "Priority checks (1)" in priority
-    assert "Include PMID 101" in priority
+    assert re.search(r'value="101::exclude"\s+selected', priority)
     assert "Optional role checks (1)" in optional
-    assert "PMID 202 included" in optional
-    assert re.search(r'value="202::role_unresolved"\s+selected', review.text)
+    assert re.search(r'value="202::role_unresolved"\s+selected', optional)
     assert 'value="101::2"' in review.text
-    assert 'aria-label="Include PMID 101" checked' not in review.text
+    assert 'name="accepted_row_indices"' not in review.text
 
-    unresolved = client.post("/finalize", data={**form, "accepted_row_indices": "0"})
+    unresolved = client.post("/finalize", data={**form, "review_entries": "101::byline"})
     assert unresolved.status_code == 200
     assert re.search(r'id="summary-line">[^<]*1 total, 0 1st/Sr author\.</p>', unresolved.text)
     assert re.search(
@@ -1742,12 +1741,12 @@ def test_review_collapses_optional_roles_and_requires_explicit_byline_choice(mon
         unresolved.text,
     )
 
-    optional_role_verified = client.post("/finalize", data={**form, "correction_entries": "202::first_senior_author"})
+    optional_role_verified = client.post("/finalize", data={**form, "review_entries": "202::first_senior_author"})
     assert optional_role_verified.status_code == 200
     assert "1 total, 1 1st/Sr author" in optional_role_verified.text
 
     resolved = client.post(
-        "/finalize", data={**form, "accepted_row_indices": "0", "author_position_entries": "101::2"},
+        "/finalize", data={**form, "review_entries": "101::byline", "author_position_entries": "101::2"},
     )
     assert resolved.status_code == 200
     assert "2 total, 0 1st/Sr author." in resolved.text
@@ -1782,10 +1781,57 @@ def test_review_collapses_optional_roles_and_requires_explicit_byline_choice(mon
         role_verified.text,
     )
 
-    for route in ("/finalize", "/report-correct"):
-        excluded = client.post(route, data={**form, "correction_entries": "202::exclude"})
+    for route, field in (("/finalize", "review_entries"), ("/report-correct", "correction_entries")):
+        excluded = client.post(route, data={**form, field: "202::exclude"})
         assert excluded.status_code == 200
         assert "0 total, 0 1st/Sr author" in excluded.text
+
+
+def test_review_dropdown_controls_which_pubmed_search_matches_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import main as main_module
+
+    run = _run_state("Jeffrey Rice", 2020, 2026)
+    article = _citation("38422172")
+    review = _citation("40987283", year=2025)
+    review.publication_types = ["Review"]
+    run.citations = [article, review]
+    for citation in run.citations:
+        citation.source_tags = {"pubmed_search"}
+        citation.authors = [
+            Author(1, "Lee", "Alex", "A", "Inst B"),
+            Author(2, "Rice", "Jeffrey", "J", "Inst A"),
+            Author(3, "Doe", "Jane", "J", "Inst C"),
+        ]
+        run.matches.append(AuthorMatch(citation.pmid, 2, "given", citation.authors[1], "selected"))
+
+    monkeypatch.setattr(main_module, "_load_run", lambda run_id: run)
+    client = TestClient(fastapi_app)
+    form = {"run_id": "a" * 32, "selected_cluster_ids": "selected"}
+    page = client.post("/analyze", data=form)
+    assert page.status_code == 200
+    assert "Priority checks (2)" in page.text
+    assert '<select name="review_entries"' in page.text
+    assert 'name="accepted_row_indices"' not in page.text
+    for citation in run.citations:
+        assert re.search(rf'value="{citation.pmid}::exclude"\s+selected', page.text)
+
+    roles = ["38422172::coauthor", "40987283::coauthor_review"]
+    for fields in (
+        {"review_entries": ["38422172::exclude", "40987283::exclude"]},
+        {"correction_entries": roles},  # An older form with its checkboxes unchecked.
+    ):
+        excluded = client.post("/finalize", data={**form, **fields})
+        assert excluded.status_code == 200
+        assert 'id="report-pmid-38422172" class="excluded"' in excluded.text
+        assert 'id="report-pmid-40987283" class="excluded"' in excluded.text
+
+    included = client.post("/finalize", data={**form, "review_entries": roles})
+    assert included.status_code == 200
+    for publication_type in ("Original articles", "Reviews"):
+        assert re.search(
+            rf'<th scope="row">{publication_type}</th>\s*<td>1</td>\s*<td>0</td>\s*<td>1</td>\s*<td>0</td>',
+            included.text,
+        )
 
 
 def test_fifth_of_sixteen_in_pubmed_only_bylines_skips_role_review(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1838,10 +1884,9 @@ def test_ambiguous_shared_roles_and_conflicting_bylines_are_priority_checks(monk
     assert result.status_code == 200
     priority, optional = result.text.split('<details class="optional-role-checks">', 1)
     assert "Priority checks (2)" in priority
-    assert "PMID 101 included" in priority
-    assert "PMID 102 included" in priority
     assert "Optional role checks (1)" in optional
-    assert "PMID 103 included" in optional
+    for pmid, section in (("101", priority), ("102", priority), ("103", optional)):
+        assert re.search(rf'value="{pmid}::role_unresolved"\s+selected', section)
 
 
 def test_xlsx_download_filename_uses_surname_plus_initials_for_full_name() -> None:

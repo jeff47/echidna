@@ -113,7 +113,6 @@
   {% include "_workflow_styles.html" %}
   <style>
     .review-table { min-width: 70rem; table-layout: fixed; }
-    .review-table .publication-col { width: 6rem; }
     .review-table .identifiers-col { width: 7.25rem; }
     .review-table .title-col { width: 13%; }
     .review-table .journal-col { width: 5.75rem; }
@@ -144,7 +143,6 @@
   <div class="table-scroll" tabindex="0" role="region" aria-label="{{ label }}">
     <table class="publication-table review-table">
         <colgroup>
-          <col class="publication-col">
           <col class="identifiers-col">
           <col class="title-col">
           <col class="journal-col">
@@ -156,13 +154,12 @@
         </colgroup>
         <thead>
           <tr>
-            <th>Publication</th>
             <th>PMID / PMCID</th>
             <th>Title</th>
             <th>Journal</th>
             <th>Date</th>
             <th>Authors</th>
-            <th>Counted As</th>
+            <th>Count as</th>
             <th>Source</th>
             <th>Evidence and notes</th>
           </tr>
@@ -170,13 +167,6 @@
         <tbody>
           {% for row in rows %}
             <tr>
-              <td>
-                {% if row.include %}
-                  <span aria-label="PMID {{ row.pmid }} included">Included</span>
-                {% else %}
-                  <input type="checkbox" name="accepted_row_indices" value="{{ row.idx }}" aria-label="Include PMID {{ row.pmid }}">
-                {% endif %}
-              </td>
               <td>
                 <a class="identifier-link" href="{{ row.pmid_link }}" target="_blank" rel="noopener">PMID {{ row.pmid }}</a>
                 {% if row.pmcid %}<a class="identifier-link" href="{{ row.pmcid_link }}" target="_blank" rel="noopener">{{ row.pmcid }}</a>{% endif %}
@@ -199,16 +189,17 @@
                 {% endif %}
               </td>
               <td>
-                <select name="correction_entries" aria-label="Count PMID {{ row.pmid }} as">
-                  {% if row.position_choices %}<option value="{{ row.pmid }}::byline" selected>Use selected byline role</option>{% endif %}
-                  <option value="{{ row.pmid }}::{{ row.unresolved_role_mode }}" {% if not row.position_choices and row.correction_default_uncertain == row.unresolved_role_mode %}selected{% endif %}>role unresolved</option>
-                  <option value="{{ row.pmid }}::exclude" {% if not row.position_choices and row.correction_default_uncertain == 'exclude' %}selected{% endif %}>exclude</option>
-                  <option value="{{ row.pmid }}::coauthor" {% if not row.position_choices and row.correction_default_uncertain == 'coauthor' %}selected{% endif %}>coauthor</option>
-                  <option value="{{ row.pmid }}::first_senior_author" {% if not row.position_choices and row.correction_default_uncertain == 'first_senior_author' %}selected{% endif %}>1st/Sr author</option>
-                  <option value="{{ row.pmid }}::coauthor_preprint" {% if not row.position_choices and row.correction_default_uncertain == 'coauthor_preprint' %}selected{% endif %}>coauthor preprint</option>
-                  <option value="{{ row.pmid }}::first_senior_preprint" {% if not row.position_choices and row.correction_default_uncertain == 'first_senior_preprint' %}selected{% endif %}>1st/Sr preprint</option>
-                  <option value="{{ row.pmid }}::coauthor_review" {% if not row.position_choices and row.correction_default_uncertain == 'coauthor_review' %}selected{% endif %}>coauthor review</option>
-                  <option value="{{ row.pmid }}::first_senior_review" {% if not row.position_choices and row.correction_default_uncertain == 'first_senior_review' %}selected{% endif %}>1st/Sr review</option>
+                <select name="review_entries" aria-label="Count PMID {{ row.pmid }} as">
+                  {% set mode = row.correction_default %}
+                  <option value="{{ row.pmid }}::exclude" {% if mode == 'exclude' %}selected{% endif %}>Exclude</option>
+                  {% if row.position_choices %}<option value="{{ row.pmid }}::byline">Use selected byline role</option>{% endif %}
+                  <option value="{{ row.pmid }}::{{ row.unresolved_role_mode }}" {% if mode == row.unresolved_role_mode %}selected{% endif %}>Role unresolved</option>
+                  <option value="{{ row.pmid }}::coauthor" {% if mode == 'coauthor' %}selected{% endif %}>coauthor</option>
+                  <option value="{{ row.pmid }}::first_senior_author" {% if mode == 'first_senior_author' %}selected{% endif %}>1st/Sr author</option>
+                  <option value="{{ row.pmid }}::coauthor_preprint" {% if mode == 'coauthor_preprint' %}selected{% endif %}>coauthor preprint</option>
+                  <option value="{{ row.pmid }}::first_senior_preprint" {% if mode == 'first_senior_preprint' %}selected{% endif %}>1st/Sr preprint</option>
+                  <option value="{{ row.pmid }}::coauthor_review" {% if mode == 'coauthor_review' %}selected{% endif %}>coauthor review</option>
+                  <option value="{{ row.pmid }}::first_senior_review" {% if mode == 'first_senior_review' %}selected{% endif %}>1st/Sr review</option>
                 </select>
               </td>
               <td>{{ row.role_source }}</td>
@@ -238,7 +229,7 @@
     {% set workflow_step = "review" %}
     {% include "_workflow_steps.html" %}
     <div class="header-row"><h1>Review publication matches and author roles</h1><a id="help-link" class="help-icon" href="#help-overlay" aria-label="Open help" title="Help">?</a></div>
-    <p>Confirmed papers are included while their roles are unresolved. Confirm identity where requested, and assign roles when you have supporting evidence.</p>
+    <p>Use <strong>Count as</strong> to include a paper once you confirm it belongs to the investigator. Choose <strong>Role unresolved</strong> if you can confirm the paper but are unsure of the role.</p>
 
     <form method="post" action="/finalize">
       <input type="hidden" name="run_id" value="{{ run_id }}">
@@ -276,10 +267,9 @@
         </div>
         <p>Priority checks flag uncertain identity, conflicting bylines, or ambiguous shared-authorship evidence.</p>
         <ul>
-          <li>Check the box to include a publication that requires identity confirmation. Select the byline position when prompted.</li>
+          <li>Papers that need identity confirmation start at <strong>Exclude</strong>. If there are multiple possible authors on a paper you want to include, also select the investigator on the byline.</li>
           <li>Optional role checks are grouped below the priority list. Confirmed papers in that group stay included with their roles unresolved unless you choose a role or exclude them.</li>
-          <li>Use <strong>Counted As</strong> to verify a role, leave it unresolved, or exclude a paper.</li>
-          <li>Select <strong>View publication report</strong> to produce the publication report.</li>
+          <li>Select <strong>View publication report</strong> to apply your selections.</li>
         </ul>
         <div class="help-actions">
           <button type="button" id="help-dismiss">Close</button>
@@ -290,6 +280,15 @@
   {% include "_build_footer.html" %}
 </main>
 <script>
+  for (const byline of document.querySelectorAll('select[name="author_position_entries"]')) {
+    const role = byline.closest("tr").querySelector('select[name="review_entries"]');
+    function updateBylineRequirement() {
+      byline.required = !role.value.endsWith("::exclude");
+    }
+    role.addEventListener("change", updateBylineRequirement);
+    window.addEventListener("pageshow", updateBylineRequirement);
+    updateBylineRequirement();
+  }
 
   const helpLink = document.getElementById("help-link");
   const helpOverlay = document.getElementById("help-overlay");
