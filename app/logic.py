@@ -2127,16 +2127,7 @@ def has_confident_definitive_match(
     if len(positions) != 1 or not (orcid_confirmed or "qvr" in citation.source_tags):
         return False
 
-    known_positions = (
-        {citation.first_author_position, citation.last_author_position}
-        | citation.co_first_positions | citation.co_senior_positions
-    )
-    if citation.byline_conflict or positions & citation.role_review_positions or (
-        citation.source_for_roles == "pubmed" and not positions.issubset(known_positions)
-    ):
-        return False
-
-    return True
+    return not unresolved_author_role(citation, positions)
 
 
 def unresolved_author_role(citation: Citation, positions: set[int]) -> str:
@@ -2144,10 +2135,13 @@ def unresolved_author_role(citation: Citation, positions: set[int]) -> str:
         return "PubMed and PMC bylines differ; verify author position and role"
     if positions & citation.role_review_positions:
         return "Shared authorship evidence is ambiguous; verify the author role"
-    byline_ends = {citation.first_author_position, citation.last_author_position}
-    documented_roles = byline_ends | citation.co_first_positions | citation.co_senior_positions
-    if citation.source_for_roles == "pubmed" and len(byline_ends) > 1 and positions - documented_roles:
-        return "PMC missing; co-first/co-senior not detectable"
+    if citation.source_for_roles == "pubmed" and len(citation.authors) >= 3:
+        undocumented = positions - citation.co_first_positions - citation.co_senior_positions
+        if undocumented:
+            # Collective authors can leave gaps in the stored positions.
+            personal_byline = sorted(author.position for author in citation.authors)
+            if undocumented & {personal_byline[1], personal_byline[-2]}:
+                return "Second or next-to-last on a PubMed-only byline. Check for shared authorship."
     return ""
 
 
@@ -2395,6 +2389,26 @@ def analyze_citations(
     return AnalysisResult(rows=rows, uncertain_indices=uncertain_indices)
 
 
+def publication_breakdown(rows: list[ReportRow]) -> list[dict[str, str | int]]:
+    included = [row for row in rows if row.include and not row.is_preprint]
+    groups = (
+        ("Original articles", [row for row in included if row.counted_overall]),
+        ("Reviews", [row for row in included if row.is_review]),
+    )
+    breakdown: list[dict[str, str | int]] = []
+    for label, group in groups:
+        first_senior = sum(not row.role_unresolved and (row.counted_first or row.counted_senior) for row in group)
+        unresolved = sum(row.role_unresolved for row in group)
+        breakdown.append({
+            "label": label,
+            "total": len(group),
+            "first_senior": first_senior,
+            "middle": len(group) - first_senior - unresolved,
+            "unresolved": unresolved,
+        })
+    return breakdown
+
+
 def format_summary(
     rows: list[ReportRow],
     start_year: int | None,
@@ -2404,10 +2418,8 @@ def format_summary(
     included = [r for r in rows if r.include]
     overall_included = [r for r in included if r.counted_overall]
     total = len(overall_included)
-    first_senior = [r for r in overall_included if r.counted_first or r.counted_senior]
-    unresolved = sum(1 for r in overall_included if r.role_unresolved)
-    review_senior_total = sum(1 for r in included if r.counted_review_senior)
-    unresolved_reviews = sum(1 for r in included if r.is_review and r.role_unresolved)
+    first_senior = [r for r in overall_included if not r.role_unresolved and (r.counted_first or r.counted_senior)]
+    review_senior_total = sum(1 for r in included if r.counted_review_senior and not r.role_unresolved)
     preprint_total = sum(1 for r in included if r.is_preprint)
     detail = _first_senior_detail(first_senior)
     summary = (
@@ -2416,14 +2428,10 @@ def format_summary(
     )
     if detail:
         summary += f" ({detail})"
-    if unresolved:
-        summary += f", {unresolved} with role unresolved"
     summary += "."
     additional_counts = []
     if review_senior_total:
         additional_counts.append(f"{review_senior_total} review(s) as Sr author")
-    if unresolved_reviews:
-        additional_counts.append(f"{unresolved_reviews} review(s) with role unresolved")
     if preprint_total:
         additional_counts.append(f"{preprint_total} preprint(s)")
     if additional_counts:

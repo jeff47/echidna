@@ -44,6 +44,9 @@
     .summary-row { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
     #summary-line { margin: 0; flex: 1 1 25rem; font-weight: 400; }
     .summary-disclaimer { margin: 0.45rem 0 0.9rem; color: #52606d; font-size: 0.88rem; }
+    .publication-breakdown { width: min(100%, 36rem); margin-block: 0.75rem 1rem; font-variant-numeric: tabular-nums; }
+    .publication-breakdown caption { text-align: left; padding-block-end: 0.35rem; font-weight: 700; }
+    .publication-breakdown :is(th, td):not(:first-child) { text-align: right; }
     #copy-summary-btn {
       margin-top: 0;
       gap: 0.35rem;
@@ -191,6 +194,29 @@
       </button>
     </div>
     <p class="summary-disclaimer">Disclaimer: this report may contain mistakes. Co-first and co-senior author counts may be inaccurate due to differences in how publishers and databases report author-contribution roles.</p>
+    <table class="publication-breakdown">
+      <caption>Publication breakdown</caption>
+      <thead>
+        <tr>
+          <th scope="col">Publication type</th>
+          <th scope="col">Total</th>
+          <th scope="col">First or senior</th>
+          <th scope="col">Middle</th>
+          <th scope="col">Role unresolved</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for group in publication_breakdown %}
+          <tr>
+            <th scope="row">{{ group.label }}</th>
+            <td>{{ group.total }}</td>
+            <td>{{ group.first_senior }}</td>
+            <td>{{ group.middle }}</td>
+            <td>{{ group.unresolved }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
     {% if out_of_window_rows %}
       <p><strong>{{ out_of_window_rows|length }}</strong> selected citation(s) were excluded because print year is outside {{ start_year }}-{{ end_year }}.</p>
       <p class="table-hint">Scroll for more columns.</p>

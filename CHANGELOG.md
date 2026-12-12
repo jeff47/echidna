@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added a separate publication breakdown table and kept unresolved roles out of the copyable summary line.
+- Limited role review for PubMed-only bylines without documented shared roles to second and next-to-last authors.
+- Put identity and conflicting authorship evidence in the main review queue and collapsed routine role checks into an optional section.
 - Query PubMed Computed Authors from up to three verified seed papers, starting with QVR and ORCID overlap when possible. Track the seed PMIDs that returned each candidate.
 - Count confirmed publications while author roles are unresolved and show pending roles in the review page, report, and Excel export.
 - Read structured equal-contribution evidence from PubMed and PMC, expose sources and inference in the report, and send ambiguous groups to review. Show corresponding authorship and CRediT Supervision separately.

@@ -15,9 +15,11 @@ from app.logic import (
     parse_pmids,
     parse_target_name,
     parse_target_orcid,
+    publication_breakdown,
     select_computed_author_seeds,
+    unresolved_author_role,
 )
-from app.models import Author, Citation
+from app.models import Author, Citation, ReportRow
 
 
 def _citation(
@@ -954,6 +956,9 @@ def test_analyze_citations_marks_first_and_senior_from_pmc_flags() -> None:
         (3, 1, True, False, False),
         (3, 3, False, True, False),
         (3, 2, False, False, True),
+        (16, 2, False, False, True),
+        (16, 5, False, False, False),
+        (16, 15, False, False, True),
     ],
 )
 def test_pubmed_role_warning_depends_on_author_position(
@@ -989,8 +994,21 @@ def test_pubmed_role_warning_depends_on_author_position(
     assert row.counted_first is counted_first
     assert row.counted_senior is counted_senior
     assert row.uncertainty_reasons == (
-        ["PMC missing; co-first/co-senior not detectable"] if needs_review else []
+        ["Second or next-to-last on a PubMed-only byline. Check for shared authorship."] if needs_review else []
     )
+
+
+def test_pubmed_role_review_uses_personal_order_and_respects_evidence_away_from_ends() -> None:
+    authors = [_author(position, "Doe", "Jane", "J", "") for position in (1, 3, 5, 7, 9)]
+    citation = _citation("42", 2025, authors, source="pubmed")
+
+    assert unresolved_author_role(citation, {3})
+    assert unresolved_author_role(citation, {7})
+    assert not unresolved_author_role(citation, {5})
+    citation.role_review_positions = {5}
+    assert "ambiguous" in unresolved_author_role(citation, {5})
+    citation.co_first_positions = {3}
+    assert not unresolved_author_role(citation, {3})
 
 
 @pytest.mark.parametrize("byline_conflict", [False, True])
@@ -1071,7 +1089,28 @@ def test_pending_review_and_preprint_roles_preserve_publication_type() -> None:
     assert result.rows[0].is_review and result.rows[1].is_preprint
     summary = format_summary(result.rows, 2021, 2026)
     assert "0 total, 0 1st/Sr author" in summary
-    assert "1 review(s) with role unresolved and 1 preprint(s)" in summary
+    assert "In addition, 1 preprint(s)." in summary
+    assert "role unresolved" not in summary
+
+
+def test_publication_breakdown_separates_roles_by_type_and_counts_each_paper_once() -> None:
+    rows = [
+        ReportRow(_citation("41", 2025, []), True, True, True),
+        ReportRow(_citation("42", 2025, []), True, False, False),
+        ReportRow(_citation("43", 2025, []), True, False, False, role_unresolved=True),
+        ReportRow(_citation("44", 2025, []), False, True, False, is_review=True),
+        ReportRow(_citation("45", 2025, []), False, False, False, is_review=True, role_unresolved=True),
+        ReportRow(_citation("46", 2025, []), False, True, False, is_preprint=True),
+        ReportRow(_citation("47", 2025, []), True, True, False, include=False),
+    ]
+
+    assert publication_breakdown(rows) == [
+        {"label": "Original articles", "total": 3, "first_senior": 1, "middle": 1, "unresolved": 1},
+        {"label": "Reviews", "total": 2, "first_senior": 1, "middle": 0, "unresolved": 1},
+    ]
+    assert format_summary(rows, 2021, 2025) == (
+        "Peer-reviewed Publications (2021-2025): 3 total, 1 1st/Sr author (1 J Immunol 2025). In addition, 1 preprint(s)."
+    )
 
 
 def test_missing_role_metadata_does_not_confirm_a_weak_identity() -> None:

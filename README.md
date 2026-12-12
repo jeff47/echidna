@@ -24,6 +24,7 @@ Precision-first webapp for publication counting from PMID lists with author disa
 - Publication-type filtering controls with default exclusions for editorials, comments, letters, news, and other types. **Include preprints** is checked by default on Step 0.
 - Review articles are tracked separately: senior-author reviews are counted separately and excluded from the overall publication total.
 - The copyable summary lists included preprints only when the count is positive. The report table identifies preprints excluded as superseded.
+- The report shows a separate breakdown for original articles and reviews by first/senior, middle, and unresolved roles. The copyable summary includes confirmed original articles in the total and counts assigned first/senior roles in its authorship subtotal.
 
 See [project history](CHANGELOG.md) for recent changes.
 
@@ -143,12 +144,12 @@ python -m pytest
 - An author-linked statement of shared first or senior authorship takes precedence. An equal-contribution flag or note can imply a shared role for a contiguous group of two or more authors at one end of the personal byline. The whole byline, middle, overlapping, and conflicting groups go to review.
 - The report and Excel export retain the role evidence and source. Corresponding author and CRediT Supervision labels describe contributions separately from the first and senior counts.
 - First and last positions refer to named individuals in the byline. A sole individual counts as both.
-- If no PMC role data is available, first and senior authorship use the PubMed byline order. Middle-author matches still require review where missing PMC role data could affect the count.
+- With a PubMed-only byline and no documented shared role, the second and next-to-last personal author positions go to role review. Other interior positions count as middle authorship unless the metadata flags ambiguous shared authorship.
 - A confirmed publication stays in its publication total while its author role is unresolved. The review page, report, and Excel export label the pending role. Choose a verified role to apply authorship credit or select **exclude** to remove the paper.
 - When PubMed and PMC disagree on the people or their order, the report keeps the PubMed byline and asks the user to verify the role. Metadata can be carried across only for a uniquely matched author.
 - Conflicting middle names or initials prevent name-based attribution. A paper with multiple plausible byline positions requires a specific author choice. Article-level PubMed affiliations are shown as context and contribute no evidence about an individual author.
 - A PubMed-only match can skip identity review when it has the investigator’s byline ORCID, or when one compatible name has an author-linked affiliation seen on verified papers within three years and at least two coauthors each recur on at least two verified papers. Any unresolved roles still go to review.
-- The review page shows role-only checks first, then identity checks ordered by the available evidence. Identity checks start unchecked and can show recurring coauthors, dated affiliations, verified name variants, and conflicting ORCIDs.
+- The review page prioritizes uncertain identities, conflicting bylines, and ambiguous shared-authorship evidence. Routine role checks for confirmed PubMed-only papers appear in a collapsed optional section. Identity checks start unchecked and can show recurring coauthors, dated affiliations, verified name variants, and conflicting ORCIDs.
 
 ## Current limitations
 

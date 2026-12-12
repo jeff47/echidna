@@ -40,6 +40,7 @@ from app.logic import (
     parse_pmids,
     parse_target_name,
     parse_target_orcid,
+    publication_breakdown,
     select_computed_author_seeds,
     unresolved_author_role,
     _institution_key,
@@ -447,7 +448,7 @@ def _counted_as_category(row: ReportRow) -> str:
     if row.is_preprint:
         return "1st/Sr preprint" if (row.counted_first or row.counted_senior) else "coauthor preprint"
     if row.is_review:
-        return "1st/Sr review" if (row.counted_senior or row.counted_review_senior) else "coauthor review"
+        return "1st/Sr review" if (row.counted_first or row.counted_senior) else "coauthor review"
     return "1st/Sr author" if (row.counted_first or row.counted_senior) else "coauthor"
 
 
@@ -457,7 +458,7 @@ def _counted_mode_from_flags(row: ReportRow) -> str:
     if row.is_preprint:
         return "first_senior_preprint" if (row.counted_first or row.counted_senior) else "coauthor_preprint"
     if row.is_review:
-        return "first_senior_review" if (row.counted_senior or row.counted_review_senior) else "coauthor_review"
+        return "first_senior_review" if (row.counted_first or row.counted_senior) else "coauthor_review"
     return "first_senior_author" if (row.counted_first or row.counted_senior) else "coauthor"
 
 
@@ -642,7 +643,7 @@ def _apply_uncertain_selection_and_corrections(
         if not row.include:
             continue
         mode = corrections_by_pmid.get(row.citation.pmid)
-        if not mode or mode == "byline":
+        if not mode or mode in {"byline", _counted_mode_from_flags(row)}:
             continue
         _apply_correction_mode(row, mode)
 
@@ -2406,7 +2407,7 @@ def _render_analysis_result(
 ) -> HTMLResponse:
     if analysis.uncertain_indices and not force_report:
         logger.info(
-            "Analysis requires manual review for %d citation(s)",
+            "Analysis has %d citation(s) eligible for review",
             len(analysis.uncertain_indices),
         )
         row_data = _with_row_render_fields(
@@ -2427,7 +2428,8 @@ def _render_analysis_result(
                 -analysis.rows[index].identity_support,
             ),
         )
-        uncertain_rows = []
+        priority_rows: list[dict[str, object]] = []
+        optional_rows: list[dict[str, object]] = []
         for index in review_order:
             row = analysis.rows[index]
             evidence = list(row.identity_evidence)
@@ -2438,7 +2440,7 @@ def _render_analysis_result(
                     and match_author(author, target)[0]
                 ):
                     evidence.append(f"Byline position {author.position} has a different ORCID ({author_orcid})")
-            uncertain_rows.append({
+            render_row = {
                 **row_data[index],
                 "identity_review": row.identity_review,
                 "identity_evidence": evidence,
@@ -2452,7 +2454,15 @@ def _render_analysis_result(
                     }
                     for author in row.citation.authors if author.position in row.review_positions
                 ],
-            })
+            }
+            optional = (
+                row.include
+                and row.role_unresolved
+                and not row.identity_review
+                and not row.citation.byline_conflict
+                and not (row.matched_positions & row.citation.role_review_positions)
+            )
+            (optional_rows if optional else priority_rows).append(render_row)
         return templates.TemplateResponse(
             request,
             "review_uncertain.html",
@@ -2462,7 +2472,8 @@ def _render_analysis_result(
                 "selected_pmids": sorted(selected_pmids),
                 "selected_excluded_pmids": sorted(selected_excluded_pmids),
                 "pmid_filter_enabled": pmid_filter_enabled,
-                "rows": uncertain_rows,
+                "priority_rows": priority_rows,
+                "optional_rows": optional_rows,
             },
         )
 
@@ -2540,6 +2551,7 @@ def _render_analysis_result(
         "report.html",
         {
             "summary": summary,
+            "publication_breakdown": publication_breakdown(analysis.rows),
             "rows": report_rows,
             "out_of_window_rows": out_of_window_rows or [],
             "start_year": start_year,

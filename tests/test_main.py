@@ -1580,7 +1580,7 @@ def _run_state(author_name: str, start_year: int | None, end_year: int | None) -
     )
 
 
-def test_review_orders_role_checks_first_and_requires_explicit_byline_choice(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_review_collapses_optional_roles_and_requires_explicit_byline_choice(monkeypatch: pytest.MonkeyPatch) -> None:
     from io import BytesIO
     from openpyxl import load_workbook
 
@@ -1610,27 +1610,39 @@ def test_review_orders_role_checks_first_and_requires_explicit_byline_choice(mon
 
     review = client.post("/citation-select", data=form)
     assert review.status_code == 200
-    assert review.text.index("PMID 202 included") < review.text.index("Include PMID 101")
+    priority, optional = review.text.split('<details class="optional-role-checks">', 1)
+    assert "Priority checks (1)" in priority
+    assert "Include PMID 101" in priority
+    assert "Optional role checks (1)" in optional
+    assert "PMID 202 included" in optional
     assert re.search(r'value="202::role_unresolved"\s+selected', review.text)
     assert 'value="101::2"' in review.text
     assert 'aria-label="Include PMID 101" checked' not in review.text
 
     unresolved = client.post("/finalize", data={**form, "accepted_row_indices": "0"})
     assert unresolved.status_code == 200
-    assert "1 total, 0 1st/Sr author, 1 with role unresolved" in unresolved.text
+    assert re.search(r'id="summary-line">[^<]*1 total, 0 1st/Sr author\.</p>', unresolved.text)
+    assert re.search(
+        r'<th scope="row">Original articles</th>\s*<td>1</td>\s*<td>0</td>\s*<td>0</td>\s*<td>1</td>',
+        unresolved.text,
+    )
+
+    optional_role_verified = client.post("/finalize", data={**form, "correction_entries": "202::first_senior_author"})
+    assert optional_role_verified.status_code == 200
+    assert "1 total, 1 1st/Sr author" in optional_role_verified.text
 
     resolved = client.post(
         "/finalize", data={**form, "accepted_row_indices": "0", "author_position_entries": "101::2"},
     )
     assert resolved.status_code == 200
-    assert "2 total, 0 1st/Sr author, 1 with role unresolved" in resolved.text
+    assert "2 total, 0 1st/Sr author." in resolved.text
     assert 'name="author_position_entries" value="101::2"' in resolved.text
 
     corrected = client.post(
         "/report-correct", data={**form, "accepted_uncertain_pmids": "101", "author_position_entries": "101::2"},
     )
     assert corrected.status_code == 200
-    assert "2 total, 0 1st/Sr author, 1 with role unresolved" in corrected.text
+    assert "2 total, 0 1st/Sr author." in corrected.text
 
     exported = client.post(
         "/report-correct",
@@ -1650,12 +1662,71 @@ def test_review_orders_role_checks_first_and_requires_explicit_byline_choice(mon
     )
     assert "2 total, 1 1st/Sr author" in role_verified.text
     assert 'value="202::first_senior_author" selected' in role_verified.text
-    assert "with role unresolved" not in role_verified.text
+    assert re.search(
+        r'<th scope="row">Original articles</th>\s*<td>2</td>\s*<td>1</td>\s*<td>1</td>\s*<td>0</td>',
+        role_verified.text,
+    )
 
     for route in ("/finalize", "/report-correct"):
         excluded = client.post(route, data={**form, "correction_entries": "202::exclude"})
         assert excluded.status_code == 200
         assert "0 total, 0 1st/Sr author" in excluded.text
+
+
+def test_fifth_of_sixteen_in_pubmed_only_bylines_skips_role_review(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import main as main_module
+
+    run = _run_state("Jeffrey Rice", 2020, 2026)
+    citation = _citation("101", year=2025)
+    citation.source_tags = {"qvr"}
+    citation.source_for_roles = "pubmed"
+    citation.authors = [Author(position, "Lee", "Alex", "A", "") for position in range(1, 17)]
+    investigator = Author(5, "Rice", "Jeffrey", "J", "")
+    citation.authors[4] = investigator
+    run.citations = [citation]
+    run.matches = [AuthorMatch("101", 5, "given", investigator, "selected")]
+    monkeypatch.setattr(main_module, "_load_run", lambda _: run)
+
+    result = TestClient(fastapi_app).post(
+        "/citation-select", data={"run_id": "a" * 32, "selected_cluster_ids": "selected"},
+    )
+
+    assert result.status_code == 200
+    assert 'id="summary-line"' in result.text
+    assert "1 total, 0 1st/Sr author." in result.text
+    assert re.search(
+        r'<th scope="row">Original articles</th>\s*<td>1</td>\s*<td>0</td>\s*<td>1</td>\s*<td>0</td>',
+        result.text,
+    )
+
+
+def test_ambiguous_shared_roles_and_conflicting_bylines_are_priority_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import main as main_module
+
+    run = _run_state("Jeffrey Rice", 2020, 2026)
+    for pmid in ("101", "102", "103"):
+        citation = _citation(pmid, year=2025)
+        citation.source_tags = {"qvr"}
+        citation.source_for_roles = "pubmed"
+        investigator = Author(2, "Rice", "Jeffrey", "J", "Example University")
+        citation.authors = [Author(1, "Lee", "Alex", "A", ""), investigator, Author(3, "Chen", "Kim", "K", "")]
+        run.citations.append(citation)
+        run.matches.append(AuthorMatch(pmid, 2, "given", investigator, "selected"))
+    run.citations[0].role_review_positions = {2}
+    run.citations[1].byline_conflict = True
+    monkeypatch.setattr(main_module, "_load_run", lambda _: run)
+
+    result = TestClient(fastapi_app).post(
+        "/citation-select", data={"run_id": "a" * 32, "selected_cluster_ids": "selected"},
+    )
+
+    assert result.status_code == 200
+    priority, optional = result.text.split('<details class="optional-role-checks">', 1)
+    assert "Priority checks (2)" in priority
+    assert "PMID 101 included" in priority
+    assert "PMID 102 included" in priority
+    assert "Optional role checks (1)" in optional
+    assert "PMID 103 included" in optional
 
 
 def test_xlsx_download_filename_uses_surname_plus_initials_for_full_name() -> None:
